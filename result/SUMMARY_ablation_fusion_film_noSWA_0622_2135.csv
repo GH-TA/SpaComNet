@@ -1,0 +1,6 @@
+﻿dataset,ablation_tag,status,test_roc,test_ap,best_val_roc,n_cells,n_genes,img_dim,hidden,latent,dropout,fusion_mode,lower_bound,anneal,capacity,imbalance_ratio,adaptive_gamma,reset_count,swa_used,start_time,end_time,elapsed_formatted,elapsed_seconds,parent_path
+GSM5924030_ffpe_c_2,ablation_fusion_film_noSWA,成功,0.9575,0.9244,0.95,4510,17943,100352,1024,512,0.5,film,0.3,3stage,auto,961.5,4.0,3,False,2026-06-22 19:17:12,2026-06-22 19:36:44,0h19m31s,1171,Dataset/GSE175540
+GSM5924036_ffpe_c_21,ablation_fusion_film_noSWA,成功,0.9326,0.9002,0.9367,4915,17943,100352,1024,512,0.5,film,0.3,3stage,auto,1067.9,5.0,3,False,2026-06-22 19:36:58,2026-06-22 20:09:13,0h32m15s,1935,Dataset/GSE175540
+GSM5924043_frozen_a_3,ablation_fusion_film_noSWA,成功,0.9259,0.8984,0.9349,1439,36601,100352,1024,512,0.5,film,0.3,3stage,auto,313.6,4.0,3,False,2026-06-22 20:09:29,2026-06-22 20:36:47,0h27m17s,1637,Dataset/GSE175540
+GSM5924044_frozen_a_15,ablation_fusion_film_noSWA,成功,0.9268,0.8815,0.9312,1983,36601,100352,1024,512,0.5,film,0.3,3stage,auto,424.0,4.0,4,False,2026-06-22 20:36:49,2026-06-22 21:07:35,0h30m45s,1845,Dataset/GSE175540
+GSM5924045_frozen_a_17,ablation_fusion_film_noSWA,成功,0.9028,0.8594,0.9215,1696,36601,100352,1024,512,0.5,film,0.3,3stage,auto,369.7,4.0,8,False,2026-06-22 21:07:38,2026-06-22 21:35:00,0h27m22s,1642,Dataset/GSE175540

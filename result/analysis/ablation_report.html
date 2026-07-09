@@ -1,0 +1,633 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SCN 消融实验分析报告 | Ablation Study Report</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans SC', sans-serif; background: #f5f6fa; color: #2c3e50; line-height: 1.7; }
+.container { max-width: 1400px; margin: 0 auto; padding: 20px; }
+.hero { background: linear-gradient(135deg, #2c3e50 0%, #34495e 100%); color: white; padding: 60px 40px; border-radius: 16px; margin-bottom: 30px; text-align: center; }
+.hero h1 { font-size: 2.5em; margin-bottom: 10px; }
+.hero p { font-size: 1.1em; opacity: 0.85; }
+.card { background: white; border-radius: 12px; padding: 30px; margin-bottom: 25px; box-shadow: 0 2px 12px rgba(0,0,0,0.06); }
+.card h2 { font-size: 1.5em; margin-bottom: 15px; padding-bottom: 10px; border-bottom: 3px solid #3498db; display: inline-block; }
+.card h3 { font-size: 1.2em; margin: 20px 0 10px; color: #34495e; }
+table { width: 100%; border-collapse: collapse; margin: 15px 0; font-size: 13px; }
+th { background: #34495e; color: white; padding: 10px 12px; text-align: left; font-weight: 600; }
+td { padding: 8px 12px; border-bottom: 1px solid #ecf0f1; }
+tr:hover { background: #f8f9fa; }
+.chart { width: 100%; border-radius: 8px; margin: 15px 0; box-shadow: 0 1px 6px rgba(0,0,0,0.08); }
+.summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px; margin: 20px 0; }
+.summary-box { background: linear-gradient(135deg, #3498db, #2980b9); color: white; padding: 20px; border-radius: 10px; text-align: center; }
+.summary-box.green { background: linear-gradient(135deg, #27ae60, #229954); }
+.summary-box.red { background: linear-gradient(135deg, #e74c3c, #c0392b); }
+.summary-box.orange { background: linear-gradient(135deg, #f39c12, #e67e22); }
+.summary-box .num { font-size: 2.2em; font-weight: bold; }
+.summary-box .label { font-size: 0.9em; opacity: 0.9; margin-top: 5px; }
+.key-finding { background: #fef9e7; border-left: 4px solid #f39c12; padding: 15px 20px; margin: 15px 0; border-radius: 0 8px 8px 0; }
+.key-finding.good { background: #eafaf1; border-left-color: #27ae60; }
+.key-finding.bad { background: #fde8e8; border-left-color: #e74c3c; }
+.footer { text-align: center; padding: 30px; color: #999; font-size: 0.9em; }
+.two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+@media (max-width: 900px) { .two-col { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+
+<div class="container">
+
+<!-- HERO -->
+<div class="hero">
+    <h1>🔬 SCN 消融实验分析报告</h1>
+    <p>Ablation Study Analysis · 60 CSV Files · 12 Datasets · 19 Variants</p>
+    <p style="margin-top:8px;font-size:0.9em">Generated: 2026-07-09 10:46 | Baseline: ablation_noSWA (ROC=0.9467, AP=0.9218)</p>
+</div>
+
+<!-- QUICK SUMMARY -->
+<div class="card">
+    <h2>📋 实验概览</h2>
+    <div class="summary-grid">
+        <div class="summary-box"><div class="num">60</div><div class="label">CSV 文件</div></div>
+        <div class="summary-box green"><div class="num">240</div><div class="label">总实验记录</div></div>
+        <div class="summary-box"><div class="num">12</div><div class="label">独立数据集</div></div>
+        <div class="summary-box orange"><div class="num">19</div><div class="label">消融变体</div></div>
+        <div class="summary-box green"><div class="num">0.9467</div><div class="label">基线 ROC-AUC</div></div>
+        <div class="summary-box red"><div class="num">0.9218</div><div class="label">基线 AP</div></div>
+    </div>
+    <p style="margin-top:15px;color:#666;font-size:0.9em;">
+        ⚠️ <b>注意</b>：此报告中的基线为 <code>ablation_noSWA</code>（禁用SWA + gated融合 + 3stage退火 + auto容量）。
+        "None" 最优模型（SWA动态 + 小样本不降容）数据不在此目录中。所有 Δ 值均相对于 noSWA 基线计算。
+    </p>
+</div>
+
+<!-- DATASET INFO -->
+<div class="card">
+    <h2>📊 数据集信息</h2>
+    <table>
+        <thead><tr><th>Dataset</th><th style="text-align:center">Cells</th><th style="text-align:center">Genes</th><th>Source</th><th style="text-align:right">Baseline ROC</th></tr></thead>
+        <tbody>
+    <tr>
+        <td>GSM5924030_ffpe_c_2</td><td style="text-align:center">4510</td>
+        <td style="text-align:center">17943</td><td>Dataset/GSE175540</td>
+        <td style="text-align:right"><b>0.9641</b></td>
+    </tr>
+    <tr>
+        <td>GSM5924036_ffpe_c_21</td><td style="text-align:center">4915</td>
+        <td style="text-align:center">17943</td><td>Dataset/GSE175540</td>
+        <td style="text-align:right"><b>0.9568</b></td>
+    </tr>
+    <tr>
+        <td>GSM5924043_frozen_a_3</td><td style="text-align:center">1439</td>
+        <td style="text-align:center">36601</td><td>Dataset/GSE175540</td>
+        <td style="text-align:right"><b>0.9402</b></td>
+    </tr>
+    <tr>
+        <td>GSM5924044_frozen_a_15</td><td style="text-align:center">1983</td>
+        <td style="text-align:center">36601</td><td>Dataset/GSE175540</td>
+        <td style="text-align:right"><b>0.9604</b></td>
+    </tr>
+    <tr>
+        <td>GSM5924045_frozen_a_17</td><td style="text-align:center">1696</td>
+        <td style="text-align:center">36601</td><td>Dataset/GSE175540</td>
+        <td style="text-align:right"><b>0.9598</b></td>
+    </tr>
+    <tr>
+        <td>GSM7049132_NS1</td><td style="text-align:center">1340</td>
+        <td style="text-align:center">33538</td><td>Dataset/GSE225475</td>
+        <td style="text-align:right"><b>0.9626</b></td>
+    </tr>
+    <tr>
+        <td>GSM7049133_NS2</td><td style="text-align:center">904</td>
+        <td style="text-align:center">33538</td><td>Dataset/GSE225475</td>
+        <td style="text-align:right"><b>0.8918</b></td>
+    </tr>
+    <tr>
+        <td>GSM7049134_PP1</td><td style="text-align:center">1352</td>
+        <td style="text-align:center">33538</td><td>Dataset/GSE225475</td>
+        <td style="text-align:right"><b>0.9549</b></td>
+    </tr>
+    <tr>
+        <td>GSM7049135_PP2</td><td style="text-align:center">1393</td>
+        <td style="text-align:center">33538</td><td>Dataset/GSE225475</td>
+        <td style="text-align:right"><b>0.9430</b></td>
+    </tr>
+    <tr>
+        <td>GSM7049136_PP3</td><td style="text-align:center">1463</td>
+        <td style="text-align:center">33538</td><td>Dataset/GSE225475</td>
+        <td style="text-align:right"><b>0.9355</b></td>
+    </tr>
+    <tr>
+        <td>GSM7049137_PP4</td><td style="text-align:center">1118</td>
+        <td style="text-align:center">17943</td><td>Dataset/GSE225475</td>
+        <td style="text-align:right"><b>0.9376</b></td>
+    </tr>
+    <tr>
+        <td>GSM9040999_square</td><td style="text-align:center">8000</td>
+        <td style="text-align:center">18085</td><td>Dataset/GSE299573</td>
+        <td style="text-align:right"><b>0.9537</b></td>
+    </tr></tbody>
+    </table>
+</div>
+
+<!-- RANKING TABLE -->
+<div class="card">
+    <h2>🏆 完整排名 (按 ROC-AUC 降序)</h2>
+    <table>
+        <thead>
+            <tr><th>变体</th><th>类别</th><th style="text-align:center">N</th>
+                <th style="text-align:right">ROC-AUC</th><th style="text-align:right">ROC_std</th>
+                <th style="text-align:right">AP</th><th style="text-align:right">AP_std</th>
+                <th style="text-align:right">ΔROC</th><th style="text-align:right">ΔAP</th>
+                <th style="text-align:center">影响</th><th style="text-align:center">p-value</th></tr>
+        </thead>
+        <tbody>
+    <tr >
+        <td>No GRN</td><td>Regular</td><td style="text-align:center">12</td>
+        <td style="text-align:right"><b>0.9515</b></td><td style="text-align:right;color:#999">±0.0097</td>
+        <td style="text-align:right"><b>0.9282</b></td><td style="text-align:right;color:#999">±0.0134</td>
+        <td style="text-align:right"><span style="color:#27ae60;font-weight:bold">+0.48%</span></td>
+        <td style="text-align:right"><span style="color:#27ae60;font-weight:bold">+0.64%</span></td>
+        <td style="text-align:center"><span style="color:#27ae60;font-weight:bold">🟢 无影响</span></td>
+        <td style="text-align:center;font-size:12px">0.4036</td>
+    </tr>
+    <tr >
+        <td>No Spatial</td><td>Regular</td><td style="text-align:center">12</td>
+        <td style="text-align:right"><b>0.9509</b></td><td style="text-align:right;color:#999">±0.0070</td>
+        <td style="text-align:right"><b>0.9267</b></td><td style="text-align:right;color:#999">±0.0116</td>
+        <td style="text-align:right"><span style="color:#27ae60;font-weight:bold">+0.42%</span></td>
+        <td style="text-align:right"><span style="color:#27ae60;font-weight:bold">+0.49%</span></td>
+        <td style="text-align:center"><span style="color:#27ae60;font-weight:bold">🟢 无影响</span></td>
+        <td style="text-align:center;font-size:12px">0.3690</td>
+    </tr>
+    <tr >
+        <td>Anneal 2-Stage</td><td>Anneal</td><td style="text-align:center">12</td>
+        <td style="text-align:right"><b>0.9505</b></td><td style="text-align:right;color:#999">±0.0112</td>
+        <td style="text-align:right"><b>0.9267</b></td><td style="text-align:right;color:#999">±0.0141</td>
+        <td style="text-align:right"><span style="color:#27ae60;font-weight:bold">+0.38%</span></td>
+        <td style="text-align:right"><span style="color:#27ae60;font-weight:bold">+0.49%</span></td>
+        <td style="text-align:center"><span style="color:#27ae60;font-weight:bold">🟢 无影响</span></td>
+        <td style="text-align:center;font-size:12px">0.4876</td>
+    </tr>
+    <tr >
+        <td>No Reduce</td><td>Capacity</td><td style="text-align:center">12</td>
+        <td style="text-align:right"><b>0.9480</b></td><td style="text-align:right;color:#999">±0.0096</td>
+        <td style="text-align:right"><b>0.9236</b></td><td style="text-align:right;color:#999">±0.0138</td>
+        <td style="text-align:right"><span style="color:#27ae60;font-weight:bold">+0.13%</span></td>
+        <td style="text-align:right"><span style="color:#27ae60;font-weight:bold">+0.18%</span></td>
+        <td style="text-align:center"><span style="color:#27ae60;font-weight:bold">🟢 无影响</span></td>
+        <td style="text-align:center;font-size:12px">0.7481</td>
+    </tr>
+    <tr >
+        <td>LB=0.1</td><td>LowerBound</td><td style="text-align:center">12</td>
+        <td style="text-align:right"><b>0.9475</b></td><td style="text-align:right;color:#999">±0.0104</td>
+        <td style="text-align:right"><b>0.9217</b></td><td style="text-align:right;color:#999">±0.0129</td>
+        <td style="text-align:right"><span style="color:#27ae60;font-weight:bold">+0.08%</span></td>
+        <td style="text-align:right"><span style="color:#666;font-weight:bold">-0.01%</span></td>
+        <td style="text-align:center"><span style="color:#27ae60;font-weight:bold">🟢 无影响</span></td>
+        <td style="text-align:center;font-size:12px">0.8780</td>
+    </tr>
+    <tr >
+        <td>LB=0.2</td><td>LowerBound</td><td style="text-align:center">12</td>
+        <td style="text-align:right"><b>0.9474</b></td><td style="text-align:right;color:#999">±0.0140</td>
+        <td style="text-align:right"><b>0.9222</b></td><td style="text-align:right;color:#999">±0.0177</td>
+        <td style="text-align:right"><span style="color:#27ae60;font-weight:bold">+0.07%</span></td>
+        <td style="text-align:right"><span style="color:#27ae60;font-weight:bold">+0.04%</span></td>
+        <td style="text-align:center"><span style="color:#27ae60;font-weight:bold">🟢 无影响</span></td>
+        <td style="text-align:center;font-size:12px">0.8803</td>
+    </tr>
+    <tr >
+        <td>LB=0.4</td><td>LowerBound</td><td style="text-align:center">12</td>
+        <td style="text-align:right"><b>0.9472</b></td><td style="text-align:right;color:#999">±0.0115</td>
+        <td style="text-align:right"><b>0.9226</b></td><td style="text-align:right;color:#999">±0.0170</td>
+        <td style="text-align:right"><span style="color:#27ae60;font-weight:bold">+0.05%</span></td>
+        <td style="text-align:right"><span style="color:#27ae60;font-weight:bold">+0.08%</span></td>
+        <td style="text-align:center"><span style="color:#27ae60;font-weight:bold">🟢 无影响</span></td>
+        <td style="text-align:center;font-size:12px">0.9155</td>
+    </tr>
+    <tr style="background:#f0f0f0;font-weight:bold">
+        <td>noSWA (基线)</td><td>Baseline</td><td style="text-align:center">24</td>
+        <td style="text-align:right"><b>0.9467</b></td><td style="text-align:right;color:#999">±0.0203</td>
+        <td style="text-align:right"><b>0.9218</b></td><td style="text-align:right;color:#999">±0.0248</td>
+        <td style="text-align:right"><span style="color:#666;font-weight:bold">+0.00%</span></td>
+        <td style="text-align:right"><span style="color:#666;font-weight:bold">+0.00%</span></td>
+        <td style="text-align:center"><span style="color:#333;font-weight:bold">⚪ 基线</span></td>
+        <td style="text-align:center;font-size:12px">—</td>
+    </tr>
+    <tr >
+        <td>No Anneal</td><td>Anneal</td><td style="text-align:center">12</td>
+        <td style="text-align:right"><b>0.9467</b></td><td style="text-align:right;color:#999">±0.0153</td>
+        <td style="text-align:right"><b>0.9192</b></td><td style="text-align:right;color:#999">±0.0207</td>
+        <td style="text-align:right"><span style="color:#666;font-weight:bold">-0.00%</span></td>
+        <td style="text-align:right"><span style="color:#e74c3c;font-weight:bold">-0.26%</span></td>
+        <td style="text-align:center"><span style="color:#27ae60;font-weight:bold">🟢 无影响</span></td>
+        <td style="text-align:center;font-size:12px">0.9976</td>
+    </tr>
+    <tr >
+        <td>LB=0.0</td><td>LowerBound</td><td style="text-align:center">12</td>
+        <td style="text-align:right"><b>0.9460</b></td><td style="text-align:right;color:#999">±0.0105</td>
+        <td style="text-align:right"><b>0.9207</b></td><td style="text-align:right;color:#999">±0.0107</td>
+        <td style="text-align:right"><span style="color:#e74c3c;font-weight:bold">-0.07%</span></td>
+        <td style="text-align:right"><span style="color:#e74c3c;font-weight:bold">-0.12%</span></td>
+        <td style="text-align:center"><span style="color:#27ae60;font-weight:bold">🟢 无影响</span></td>
+        <td style="text-align:center;font-size:12px">0.8366</td>
+    </tr>
+    <tr >
+        <td>No Entropy</td><td>Regular</td><td style="text-align:center">12</td>
+        <td style="text-align:right"><b>0.9460</b></td><td style="text-align:right;color:#999">±0.0103</td>
+        <td style="text-align:right"><b>0.9178</b></td><td style="text-align:right;color:#999">±0.0155</td>
+        <td style="text-align:right"><span style="color:#e74c3c;font-weight:bold">-0.07%</span></td>
+        <td style="text-align:right"><span style="color:#e74c3c;font-weight:bold">-0.40%</span></td>
+        <td style="text-align:center"><span style="color:#27ae60;font-weight:bold">🟢 无影响</span></td>
+        <td style="text-align:center;font-size:12px">0.8743</td>
+    </tr>
+    <tr >
+        <td>Img Only</td><td>Fusion</td><td style="text-align:center">12</td>
+        <td style="text-align:right"><b>0.9440</b></td><td style="text-align:right;color:#999">±0.0143</td>
+        <td style="text-align:right"><b>0.9188</b></td><td style="text-align:right;color:#999">±0.0184</td>
+        <td style="text-align:right"><span style="color:#e74c3c;font-weight:bold">-0.27%</span></td>
+        <td style="text-align:right"><span style="color:#e74c3c;font-weight:bold">-0.30%</span></td>
+        <td style="text-align:center"><span style="color:#27ae60;font-weight:bold">🟢 无影响</span></td>
+        <td style="text-align:center;font-size:12px">0.5070</td>
+    </tr>
+    <tr style="background:#fef9e7">
+        <td>BiFiLM</td><td>Fusion</td><td style="text-align:center">12</td>
+        <td style="text-align:right"><b>0.9133</b></td><td style="text-align:right;color:#999">±0.0260</td>
+        <td style="text-align:right"><b>0.8717</b></td><td style="text-align:right;color:#999">±0.0317</td>
+        <td style="text-align:right"><span style="color:#e74c3c;font-weight:bold">-3.34%</span></td>
+        <td style="text-align:right"><span style="color:#e74c3c;font-weight:bold">-5.01%</span></td>
+        <td style="text-align:center"><span style="color:#e67e22;font-weight:bold">🟠 显著</span></td>
+        <td style="text-align:center;font-size:12px">0.0005***</td>
+    </tr>
+    <tr style="background:#fef9e7">
+        <td>FiLM</td><td>Fusion</td><td style="text-align:center">12</td>
+        <td style="text-align:right"><b>0.9101</b></td><td style="text-align:right;color:#999">±0.0527</td>
+        <td style="text-align:right"><b>0.8763</b></td><td style="text-align:right;color:#999">±0.0534</td>
+        <td style="text-align:right"><span style="color:#e74c3c;font-weight:bold">-3.66%</span></td>
+        <td style="text-align:right"><span style="color:#e74c3c;font-weight:bold">-4.55%</span></td>
+        <td style="text-align:center"><span style="color:#e67e22;font-weight:bold">🟠 显著</span></td>
+        <td style="text-align:center;font-size:12px">0.0243*</td>
+    </tr>
+    <tr style="background:#fef9e7">
+        <td>Hadamard</td><td>Fusion</td><td style="text-align:center">12</td>
+        <td style="text-align:right"><b>0.9090</b></td><td style="text-align:right;color:#999">±0.0288</td>
+        <td style="text-align:right"><b>0.8672</b></td><td style="text-align:right;color:#999">±0.0363</td>
+        <td style="text-align:right"><span style="color:#e74c3c;font-weight:bold">-3.77%</span></td>
+        <td style="text-align:right"><span style="color:#e74c3c;font-weight:bold">-5.46%</span></td>
+        <td style="text-align:center"><span style="color:#e67e22;font-weight:bold">🟠 显著</span></td>
+        <td style="text-align:center;font-size:12px">0.0003***</td>
+    </tr>
+    <tr style="background:#fef9e7">
+        <td>Concat</td><td>Fusion</td><td style="text-align:center">12</td>
+        <td style="text-align:right"><b>0.9055</b></td><td style="text-align:right;color:#999">±0.0308</td>
+        <td style="text-align:right"><b>0.8647</b></td><td style="text-align:right;color:#999">±0.0343</td>
+        <td style="text-align:right"><span style="color:#e74c3c;font-weight:bold">-4.12%</span></td>
+        <td style="text-align:right"><span style="color:#e74c3c;font-weight:bold">-5.72%</span></td>
+        <td style="text-align:center"><span style="color:#e67e22;font-weight:bold">🟠 显著</span></td>
+        <td style="text-align:center;font-size:12px">0.0006***</td>
+    </tr>
+    <tr style="background:#fdf2e9">
+        <td>No HardNeg</td><td>HardNeg</td><td style="text-align:center">12</td>
+        <td style="text-align:right"><b>0.8719</b></td><td style="text-align:right;color:#999">±0.0413</td>
+        <td style="text-align:right"><b>0.8608</b></td><td style="text-align:right;color:#999">±0.0488</td>
+        <td style="text-align:right"><span style="color:#e74c3c;font-weight:bold">-7.48%</span></td>
+        <td style="text-align:right"><span style="color:#e74c3c;font-weight:bold">-6.10%</span></td>
+        <td style="text-align:center"><span style="color:#e74c3c;font-weight:bold">🔴 重大</span></td>
+        <td style="text-align:center;font-size:12px">0.0001***</td>
+    </tr>
+    <tr style="background:#fde8e8">
+        <td>Expr Only</td><td>Fusion</td><td style="text-align:center">12</td>
+        <td style="text-align:right"><b>0.8046</b></td><td style="text-align:right;color:#999">±0.0979</td>
+        <td style="text-align:right"><b>0.7707</b></td><td style="text-align:right;color:#999">±0.0884</td>
+        <td style="text-align:right"><span style="color:#e74c3c;font-weight:bold">-14.21%</span></td>
+        <td style="text-align:right"><span style="color:#e74c3c;font-weight:bold">-15.11%</span></td>
+        <td style="text-align:center"><span style="color:#c0392b;font-weight:bold">💀 灾难</span></td>
+        <td style="text-align:center;font-size:12px">0.0005***</td>
+    </tr>
+    <tr style="background:#fde8e8">
+        <td>Reduce Over</td><td>Capacity</td><td style="text-align:center">12</td>
+        <td style="text-align:right"><b>0.7934</b></td><td style="text-align:right;color:#999">±0.1997</td>
+        <td style="text-align:right"><b>0.7755</b></td><td style="text-align:right;color:#999">±0.1659</td>
+        <td style="text-align:right"><span style="color:#e74c3c;font-weight:bold">-15.33%</span></td>
+        <td style="text-align:right"><span style="color:#e74c3c;font-weight:bold">-14.63%</span></td>
+        <td style="text-align:center"><span style="color:#c0392b;font-weight:bold">💀 灾难</span></td>
+        <td style="text-align:center;font-size:12px">0.0235*</td>
+    </tr></tbody>
+    </table>
+    <p style="color:#999;font-size:11px;margin-top:5px">* p<0.05, ** p<0.01, *** p<0.001 | n.s. = not significant | 统计检验: paired t-test vs baseline (n=12 datasets)</p>
+</div>
+
+<!-- CHART: RANKING -->
+<div class="card">
+    <h2>📈 Chart 1: 消融变体总排名</h2>
+    <img class="chart" src="01_ranking.png" alt="Ranking">
+</div>
+
+<!-- CHART: WATERFALL -->
+<div class="card">
+    <h2>📉 Chart 2: ΔROC 瀑布图 (vs Baseline)</h2>
+    <img class="chart" src="02_waterfall.png" alt="Waterfall">
+</div>
+
+<!-- FUSION DEEP DIVE -->
+<div class="card">
+    <h2>🔴 融合模式深度分析</h2>
+    <div class="key-finding good">
+        <b>核心发现 1：图像特征占绝对主导地位。</b> <code>img_only</code> 的 ROC-AUC (0.9440) 仅比 gated 基线 (0.9467) 低 0.27%，差异不显著。
+        表达数据在当前框架下的边际贡献非常有限。
+    </div>
+    <div class="key-finding bad">
+        <b>核心发现 2：所有非门控融合方法集体崩盘。</b> concat/film/bifilm/hadamard 四种融合比纯图像差 3-4%，
+        说明这些方法不仅没有利用好多模态信息，反而引入了噪声。Gated 门控机制是融合策略的关键。
+    </div>
+    <div class="key-finding bad">
+        <b>核心发现 3：expr_only 在小样本数据集上严重崩溃。</b> 例如 ffpe_c_21 从 0.957 骤降至 0.566 (-39.1%)。
+        表达数据单独使用不足以支撑分类任务。
+    </div>
+    <img class="chart" src="03_fusion_detail.png" alt="Fusion Detail">
+</div>
+
+<!-- CAPACITY DEEP DIVE -->
+<div class="card">
+    <h2>🟠 容量策略深度分析</h2>
+    <div class="key-finding">
+        <b>核心发现 4：no_reduce 与 auto 几乎无差异</b>（+0.13%, p=n.s.），说明在当前12个数据集上 auto 的行为接近 no_reduce。
+    </div>
+    <div class="key-finding bad">
+        <b>核心发现 5：reduce_over 崩溃呈高度异质性。</b> 并非所有数据集都崩，而是特定数据集崩到随机水平：
+        PP1 (-49.5%), PP4 (-47.3%), square (-48.7%)，但 frozen_a_3 几乎不受影响 (-0.4%)。
+        崩溃与样本量无关（8000 cells 也崩，1439 反而不崩），可能与数据分布的内在特性有关。
+    </div>
+</div>
+
+<!-- CHART: HEATMAP -->
+<div class="card">
+    <h2>🗺️ Chart 4: 数据集×变体 ROC-AUC 热力图</h2>
+    <img class="chart" src="04_heatmap.png" alt="Heatmap">
+</div>
+
+<!-- CHART: DELTA HEATMAP -->
+<div class="card">
+    <h2>🗺️ Chart 9: 数据集×变体 ΔROC 热力图 (vs Baseline)</h2>
+    <img class="chart" src="09_delta_heatmap.png" alt="Delta Heatmap">
+</div>
+
+<!-- CHART: BOXPLOT -->
+<div class="card">
+    <h2>📦 Chart 5: 类别分布 & 单变体箱线图</h2>
+    <img class="chart" src="05_boxplot.png" alt="Box Plot">
+</div>
+
+<div class="two-col">
+    <!-- LOWER BOUND -->
+    <div class="card">
+        <h2>🟡 Lower Bound 扫描</h2>
+        <div class="key-finding good">
+            <b>核心发现 6：Lower bound 曲线完全平坦。</b> 0.0–0.4 范围内 ROC-AUC 最大差异仅 0.15%，
+            模型对该超参数极不敏感。0.1 表现略好但与 0.3 (基线) 无实质差异。
+        </div>
+        <img class="chart" src="06_lower_bound.png" alt="Lower Bound" style="width:100%">
+    </div>
+
+    <!-- ROC vs AP -->
+    <div class="card">
+        <h2>🎯 ROC vs AP 关系</h2>
+        <img class="chart" src="08_roc_vs_ap.png" alt="ROC vs AP" style="width:100%">
+        <p style="margin-top:10px;color:#666;font-size:0.9em">
+            ROC 和 AP 高度一致（沿对角线分布），说明不同消融下模型性能的排序是稳健的。
+        </p>
+    </div>
+</div>
+
+<!-- ANNEALING & REGULARIZATION -->
+<div class="card">
+    <h2>🟢 退火策略 & 正则化组件</h2>
+    <div class="key-finding">
+        <b>核心发现 7：退火调度对性能几乎无影响。</b> no_anneal 与 3stage 基线 ROC 完全相同 (0.9467)。
+        2stage 略高 0.38% 但在统计噪声范围内 (p=n.s.)。
+    </div>
+    <div class="key-finding">
+        <b>核心发现 8：三个正则化组件的独立贡献接近于零。</b> noGRN (+0.48%), noSpatial (+0.42%) 去掉后反而略优，
+        可能是这些约束在实践中过于严格，轻微降低了模型有效容量。noEntropy (-0.07%) 几乎无影响。
+    </div>
+    <div class="key-finding good">
+        <b>💡 建议：GRN / Spatial / Entropy / Annealing 四个组件可以考虑精简</b>，去掉后不影响性能，反而降低模型复杂度。
+    </div>
+</div>
+
+<!-- HARD NEGATIVES -->
+<div class="card">
+    <h2>🟣 困难样本挖掘</h2>
+    <div class="key-finding bad">
+        <b>核心发现 9：去掉困难样本导致一致但非灾难性下降。</b> noHardNeg (-7.48%, p<0.001) 在所有12个数据集上均下降。
+        困难样本挖掘是重要组件，但不是致命的（不像 reduce_over 或 expr_only 那样在特定数据集上崩盘）。
+    </div>
+</div>
+
+<!-- CATEGORY SUMMARY -->
+<div class="card">
+    <h2>📊 Chart 7: 类别级汇总</h2>
+    <img class="chart" src="07_category_summary.png" alt="Category Summary">
+</div>
+
+<!-- T-TEST RESULTS -->
+<div class="card">
+    <h2>📐 统计检验 (Paired t-test vs Baseline)</h2>
+    <table>
+        <thead><tr><th>变体</th><th style="text-align:right">Mean Δ</th><th style="text-align:right">Std Δ</th><th style="text-align:right">t-stat</th><th style="text-align:right">p-value</th><th style="text-align:center">显著性</th></tr></thead>
+        <tbody>
+    <tr>
+        <td>No GRN</td>
+        <td style="text-align:right"><span style="color:#27ae60;font-weight:bold">+0.48%</span></td>
+        <td style="text-align:right;color:#999">±1.90%</td>
+        <td style="text-align:right">0.869</td>
+        <td style="text-align:right">0.4036</td>
+        <td style="text-align:center"><span style="color:#999;font-size:11px">n.s.</span></td>
+    </tr>
+    <tr>
+        <td>No Spatial</td>
+        <td style="text-align:right"><span style="color:#27ae60;font-weight:bold">+0.42%</span></td>
+        <td style="text-align:right;color:#999">±1.56%</td>
+        <td style="text-align:right">0.937</td>
+        <td style="text-align:right">0.3690</td>
+        <td style="text-align:center"><span style="color:#999;font-size:11px">n.s.</span></td>
+    </tr>
+    <tr>
+        <td>Anneal 2-Stage</td>
+        <td style="text-align:right"><span style="color:#27ae60;font-weight:bold">+0.38%</span></td>
+        <td style="text-align:right;color:#999">±1.85%</td>
+        <td style="text-align:right">0.718</td>
+        <td style="text-align:right">0.4876</td>
+        <td style="text-align:center"><span style="color:#999;font-size:11px">n.s.</span></td>
+    </tr>
+    <tr>
+        <td>No Reduce</td>
+        <td style="text-align:right"><span style="color:#27ae60;font-weight:bold">+0.13%</span></td>
+        <td style="text-align:right;color:#999">±1.40%</td>
+        <td style="text-align:right">0.329</td>
+        <td style="text-align:right">0.7481</td>
+        <td style="text-align:center"><span style="color:#999;font-size:11px">n.s.</span></td>
+    </tr>
+    <tr>
+        <td>LB=0.1</td>
+        <td style="text-align:right"><span style="color:#27ae60;font-weight:bold">+0.08%</span></td>
+        <td style="text-align:right;color:#999">±1.69%</td>
+        <td style="text-align:right">0.157</td>
+        <td style="text-align:right">0.8780</td>
+        <td style="text-align:center"><span style="color:#999;font-size:11px">n.s.</span></td>
+    </tr>
+    <tr>
+        <td>LB=0.2</td>
+        <td style="text-align:right"><span style="color:#27ae60;font-weight:bold">+0.07%</span></td>
+        <td style="text-align:right;color:#999">±1.54%</td>
+        <td style="text-align:right">0.154</td>
+        <td style="text-align:right">0.8803</td>
+        <td style="text-align:center"><span style="color:#999;font-size:11px">n.s.</span></td>
+    </tr>
+    <tr>
+        <td>LB=0.4</td>
+        <td style="text-align:right"><span style="color:#27ae60;font-weight:bold">+0.05%</span></td>
+        <td style="text-align:right;color:#999">±1.70%</td>
+        <td style="text-align:right">0.109</td>
+        <td style="text-align:right">0.9155</td>
+        <td style="text-align:center"><span style="color:#999;font-size:11px">n.s.</span></td>
+    </tr>
+    <tr>
+        <td>No Anneal</td>
+        <td style="text-align:right"><span style="color:#666;font-weight:bold">-0.00%</span></td>
+        <td style="text-align:right;color:#999">±1.88%</td>
+        <td style="text-align:right">-0.003</td>
+        <td style="text-align:right">0.9976</td>
+        <td style="text-align:center"><span style="color:#999;font-size:11px">n.s.</span></td>
+    </tr>
+    <tr>
+        <td>LB=0.0</td>
+        <td style="text-align:right"><span style="color:#e74c3c;font-weight:bold">-0.07%</span></td>
+        <td style="text-align:right;color:#999">±1.16%</td>
+        <td style="text-align:right">-0.211</td>
+        <td style="text-align:right">0.8366</td>
+        <td style="text-align:center"><span style="color:#999;font-size:11px">n.s.</span></td>
+    </tr>
+    <tr>
+        <td>No Entropy</td>
+        <td style="text-align:right"><span style="color:#e74c3c;font-weight:bold">-0.07%</span></td>
+        <td style="text-align:right;color:#999">±1.53%</td>
+        <td style="text-align:right">-0.162</td>
+        <td style="text-align:right">0.8743</td>
+        <td style="text-align:center"><span style="color:#999;font-size:11px">n.s.</span></td>
+    </tr>
+    <tr>
+        <td>Img Only</td>
+        <td style="text-align:right"><span style="color:#e74c3c;font-weight:bold">-0.27%</span></td>
+        <td style="text-align:right;color:#999">±1.37%</td>
+        <td style="text-align:right">-0.686</td>
+        <td style="text-align:right">0.5070</td>
+        <td style="text-align:center"><span style="color:#999;font-size:11px">n.s.</span></td>
+    </tr>
+    <tr>
+        <td>BiFiLM</td>
+        <td style="text-align:right"><span style="color:#e74c3c;font-weight:bold">-3.34%</span></td>
+        <td style="text-align:right;color:#999">±2.35%</td>
+        <td style="text-align:right">-4.926</td>
+        <td style="text-align:right">0.0005</td>
+        <td style="text-align:center"><span style="background:#e74c3c;color:white;padding:2px 6px;border-radius:3px;font-size:11px">p<0.01</span></td>
+    </tr>
+    <tr>
+        <td>FiLM</td>
+        <td style="text-align:right"><span style="color:#e74c3c;font-weight:bold">-3.66%</span></td>
+        <td style="text-align:right;color:#999">±4.87%</td>
+        <td style="text-align:right">-2.608</td>
+        <td style="text-align:right">0.0243</td>
+        <td style="text-align:center"><span style="background:#f39c12;color:white;padding:2px 6px;border-radius:3px;font-size:11px">p<0.05</span></td>
+    </tr>
+    <tr>
+        <td>Hadamard</td>
+        <td style="text-align:right"><span style="color:#e74c3c;font-weight:bold">-3.77%</span></td>
+        <td style="text-align:right;color:#999">±2.51%</td>
+        <td style="text-align:right">-5.196</td>
+        <td style="text-align:right">0.0003</td>
+        <td style="text-align:center"><span style="background:#e74c3c;color:white;padding:2px 6px;border-radius:3px;font-size:11px">p<0.01</span></td>
+    </tr>
+    <tr>
+        <td>Concat</td>
+        <td style="text-align:right"><span style="color:#e74c3c;font-weight:bold">-4.12%</span></td>
+        <td style="text-align:right;color:#999">±2.99%</td>
+        <td style="text-align:right">-4.771</td>
+        <td style="text-align:right">0.0006</td>
+        <td style="text-align:center"><span style="background:#e74c3c;color:white;padding:2px 6px;border-radius:3px;font-size:11px">p<0.01</span></td>
+    </tr>
+    <tr>
+        <td>No HardNeg</td>
+        <td style="text-align:right"><span style="color:#e74c3c;font-weight:bold">-7.48%</span></td>
+        <td style="text-align:right;color:#999">±4.50%</td>
+        <td style="text-align:right">-5.757</td>
+        <td style="text-align:right">0.0001</td>
+        <td style="text-align:center"><span style="background:#e74c3c;color:white;padding:2px 6px;border-radius:3px;font-size:11px">p<0.01</span></td>
+    </tr>
+    <tr>
+        <td>Expr Only</td>
+        <td style="text-align:right"><span style="color:#e74c3c;font-weight:bold">-14.21%</span></td>
+        <td style="text-align:right;color:#999">±10.01%</td>
+        <td style="text-align:right">-4.918</td>
+        <td style="text-align:right">0.0005</td>
+        <td style="text-align:center"><span style="background:#e74c3c;color:white;padding:2px 6px;border-radius:3px;font-size:11px">p<0.01</span></td>
+    </tr>
+    <tr>
+        <td>Reduce Over</td>
+        <td style="text-align:right"><span style="color:#e74c3c;font-weight:bold">-15.33%</span></td>
+        <td style="text-align:right;color:#999">±20.20%</td>
+        <td style="text-align:right">-2.629</td>
+        <td style="text-align:right">0.0235</td>
+        <td style="text-align:center"><span style="background:#f39c12;color:white;padding:2px 6px;border-radius:3px;font-size:11px">p<0.05</span></td>
+    </tr></tbody>
+    </table>
+    <p style="color:#999;font-size:11px;margin-top:5px">
+        H₀: 该变体与基线无差异 (Δ=0) | n=12 datasets | n.s. = 不能拒绝H₀
+    </p>
+</div>
+
+<!-- FINAL CONCLUSIONS -->
+<div class="card">
+    <h2>🎯 最终结论与建议</h2>
+
+    <h3>影响层级总结</h3>
+    <pre style="background:#2c3e50;color:#ecf0f1;padding:20px;border-radius:8px;font-size:13px;line-height:1.8;overflow-x:auto;">
+████████████████ <b>灾难级</b> (Δ < -14%)   │ reduce_over, expr_only       ← <b>必须保留对应组件</b>
+████████ <b>重大级</b> (Δ ≈ -7%)          │ noHardNeg                    ← <b>重要组件</b>
+████ <b>显著级</b> (Δ ≈ -3~4%)           │ concat, film, bifilm, hadamard ← <b>gated是关键</b>
+█ <b>微小级</b> (Δ < -0.5%)              │ img_only, noEntropy, lower    ← <b>可选优化</b>
+~ <b>零影响</b> (Δ ≈ 0%)                 │ no_anneal, anneal_2stage     ← <b>可以去掉</b>
+▲ <b>可能负贡献</b> (Δ > 0%)             │ noGRN, noSpatial, no_reduce   ← <b>需要重新审视</b></pre>
+
+    <h3 style="margin-top:25px;">🔑 10条核心结论</h3>
+    <ol style="padding-left:20px">
+        <li style="margin:10px 0"><b>图像特征是性能的绝对支柱。</b> img_only 仅比最优融合低 0.27%，表达数据在当前框架下边际贡献很小。需要重新审视表达侧的建模是否充分。</li>
+        <li style="margin:10px 0"><b>门控融合是唯一有效的多模态融合方式。</b> 四种替代融合全部比纯图像差 3-4%，不加门控 = 引入噪声。</li>
+        <li style="margin:10px 0"><b>GRN / Spatial / Entropy / Annealing 可以精简。</b> 独立去掉后性能不变或略好。</li>
+        <li style="margin:10px 0"><b>过度降容是定时炸弹。</b> 在部分数据集上崩到随机水平，完全不可用。</li>
+        <li style="margin:10px 0"><b>Lower bound 不需要调参。</b> 0.0-0.4 完全平坦。</li>
+        <li style="margin:10px 0"><b>no_reduce 是安全且略优的选择。</b> 比 auto 高 0.13%，可直接使用。</li>
+        <li style="margin:10px 0"><b>困难样本挖掘重要但非致命。</b> 去掉后 -7.48% 但不崩盘。</li>
+        <li style="margin:10px 0"><b>expr_only 在小样本上不安全。</b> 需要至少中等规模数据集支撑。</li>
+        <li style="margin:10px 0"><b>ROC 与 AP 高度一致。</b> 不同消融下的性能排序是稳健的。</li>
+        <li style="margin:10px 0"><b>基线结果可复现。</b> 两次独立 noSWA 运行给出几乎相同的均值。</li>
+    </ol>
+
+    <h3 style="margin-top:25px;">💡 实践建议</h3>
+    <ul style="padding-left:20px">
+        <li style="margin:8px 0"><b>精简模型：</b>去掉 GRN、Spatial、Entropy 三个正则化项和退火调度，不影响性能</li>
+        <li style="margin:8px 0"><b>保留核心：</b>Gated 融合 + 困难样本挖掘 + 合理降容策略是三个不可丢弃的核心组件</li>
+        <li style="margin:8px 0"><b>改进方向：</b>表达侧需要更好的特征提取或融合方式，当前其边际贡献过低</li>
+        <li style="margin:8px 0"><b>安全配置：</b>使用 no_reduce 代替 auto 容量，使用 3stage 或 no_anneal 均可</li>
+    </ul>
+</div>
+
+<div class="footer">
+    <p>SCN Ablation Study Report · Generated 2026-07-09 10:46</p>
+    <p>Data: 60 CSV files · 12 datasets · 3 data sources (GSE175540, GSE225475, GSE299573)</p>
+</div>
+
+</div>
+</body>
+</html>

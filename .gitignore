@@ -1,0 +1,53 @@
+# Python
+__pycache__/
+*.py[cod]
+*.so
+*.egg-info/
+dist/
+build/
+
+# Virtual environment
+venv/
+.venv/
+env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Model checkpoints (too large)
+*.pth
+*.ckpt
+*.h5
+*.pb
+*.onnx
+
+# Dataset (large files, stored on server)
+Dataset/
+data/
+
+# Results that can be regenerated
+result/SpaComNet_best.pth
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Claude
+.claude/
+
+# Progress files (auto-generated)
+ablation_progress_*.json
+
+# Temp scripts
+analyze_ablation.py
+analyze_detail.py
+generate_charts.py
+generate_report.py
