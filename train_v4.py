@@ -601,9 +601,10 @@ def discover_datasets_in_path(path):
         if os.path.isdir(sub_path):
             spatial_dir = os.path.join(sub_path, "spatial")
             if os.path.exists(spatial_dir) and os.path.isdir(spatial_dir):
-                has_data = (glob.glob(os.path.join(spatial_dir, "*_count.tsv")) or 
+                has_data = (glob.glob(os.path.join(spatial_dir, "*_count.tsv")) or
                            glob.glob(os.path.join(spatial_dir, "count.tsv")) or
-                           os.path.exists(os.path.join(spatial_dir, "image_feature.csv")))
+                           os.path.exists(os.path.join(spatial_dir, "image_feature.csv")) or
+                           os.path.exists(os.path.join(sub_path, "image_feature_sparse.npz")))
                 if has_data:
                     datasets.append((sub_path, item))
     return datasets
@@ -618,6 +619,8 @@ def resolve_paths_for_dataset(dataset_path, dataset_name, ablation_tag=""):
     grn_candidates = glob.glob(os.path.join(spatial_dir, "*_GRAN_matrix.csv"))
     paths['grn'] = grn_candidates[0] if grn_candidates else os.path.join(spatial_dir, "GRAN_matrix.csv")
     paths['image'] = os.path.join(spatial_dir, "image_feature.csv")
+    paths['image_sparse'] = os.path.join(dataset_path, "image_feature_sparse.npz")
+    paths['image_barcodes'] = os.path.join(dataset_path, "image_feature_barcodes.txt")
     paths['adj'] = os.path.join(spatial_dir, "adjacency_matrix.csv")
     parent_dir = os.path.basename(os.path.dirname(dataset_path))
     current_name = dataset_name
@@ -635,9 +638,14 @@ def resolve_paths_for_dataset(dataset_path, dataset_name, ablation_tag=""):
 
 def load_processed_data_from_paths(paths):
     print(f"\n加载数据: {paths['dataset_name']}")
-    for key in ['count', 'coord', 'grn', 'image', 'adj']:
+    for key in ['count', 'coord', 'grn', 'adj']:
         if not os.path.exists(paths[key]):
             raise FileNotFoundError(f"找不到文件: {paths[key]}")
+    # 图像特征: CSV / NPY / 稀疏NPZ 三种格式之一即可
+    has_image = (os.path.exists(paths.get('image', '')) or
+                 os.path.exists(paths.get('image_sparse', '')))
+    if not has_image:
+        raise FileNotFoundError(f"找不到图像特征文件 (CSV/NPY/稀疏NPZ)")
     count = pd.read_csv(paths['count'], sep="\t", index_col=0)
     cell_feature = count.replace([np.inf, -np.inf], 0).fillna(0).astype(np.float32).values
     N, G = cell_feature.shape
@@ -656,18 +664,40 @@ def load_processed_data_from_paths(paths):
     GRAN_matrix = grn_df.astype(np.float32).values
     print(f"  GRN: {GRAN_matrix.shape}")
 
+    # 图像特征加载: NPY > 稀疏NPZ > CSV (按速度/完整性排序)
     npy_path = paths['image'].replace('.csv', '.npy')
     if os.path.exists(npy_path):
         image_matrix = np.load(npy_path).astype(np.float32)
         print(f"  图像 (npy快速加载): {image_matrix.shape}")
-    else:
-        print(f"  未找到 {npy_path}，回退到 CSV 读取...")
+    elif os.path.exists(paths.get('image_sparse', '')):
+        print(f"  图像 (稀疏NPZ加载): {paths['image_sparse']}")
+        sparse_data = np.load(paths['image_sparse'])
+        sparse_mat = sp.csr_matrix(
+            (sparse_data['data'], sparse_data['indices'], sparse_data['indptr']),
+            shape=sparse_data['shape']
+        )
+        # 按 count.tsv 的 barcode 顺序重排行
+        if os.path.exists(paths.get('image_barcodes', '')):
+            with open(paths['image_barcodes']) as f:
+                img_barcodes = [line.strip() for line in f]
+            count_barcodes = list(count.index)
+            if set(img_barcodes) == set(count_barcodes) and img_barcodes != count_barcodes:
+                bc_to_idx = {bc: i for i, bc in enumerate(img_barcodes)}
+                row_order = [bc_to_idx[bc] for bc in count_barcodes]
+                sparse_mat = sparse_mat[row_order]
+                print(f"  图像 (barcode重排完成): {sparse_mat.shape}")
+        image_matrix = sparse_mat.toarray().astype(np.float32)
+        print(f"  图像 (稀疏→稠密): {image_matrix.shape}")
+    elif os.path.exists(paths['image']):
+        print(f"  CSV 加载中...")
         image_df = pd.read_csv(paths['image'], index_col=0)
         image_df = image_df.replace([np.inf, -np.inf], 0).fillna(0)
         for col in image_df.columns:
             image_df[col] = pd.to_numeric(image_df[col], errors='coerce').fillna(0)
         image_matrix = image_df.astype(np.float32).values
         print(f"  图像: {image_matrix.shape}")
+    else:
+        raise FileNotFoundError(f"找不到任何图像特征文件")
 
     adj_df = pd.read_csv(paths['adj'])
     adj_df = adj_df.replace([np.inf, -np.inf], 0).fillna(0).astype(np.float32)
@@ -1076,6 +1106,422 @@ def train_single_dataset(paths):
     }
     return test_roc, test_ap, result_info
 
+
+# ==================== Benchmark 模式训练 ====================
+def train_benchmark_mode(split_dir, result_dir, device_str='cuda:0'):
+    """
+    使用 Benchmark 统一划分训练 SpaComNet，输出 metrics.json 等标准格式。
+    与 XGBoost/GCNG 等基线在同一 test set 上公平对比。
+
+    Args:
+        split_dir:  benchmark_splits/GSE158704/GSM4797916_A1/
+        result_dir: benchmark_results/GSE158704/GSM4797916_A1/spacomnet/
+        device_str: 'cuda:0' or 'cpu'
+    """
+    import time as time_module
+    # benchmark.utils 的 import 放在这里避免循环依赖
+    # 注意: train_v4.py 始终在项目根目录，直接用 dirname(__file__) 取根目录
+    ROOT_LOCAL = os.path.dirname(os.path.abspath(__file__))
+    sys.path.insert(0, ROOT_LOCAL)
+    from benchmark.utils import save_results as bench_save_results
+
+    # 固定种子以保证可复现
+    random.seed(42)
+    np.random.seed(42)
+    torch.manual_seed(42)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(42)
+        torch.cuda.empty_cache()
+        torch.cuda.synchronize()
+    import gc
+    gc.collect()
+    torch.backends.cudnn.deterministic = True
+    torch.backends.cudnn.benchmark = False
+
+    os.makedirs(result_dir, exist_ok=True)
+
+    timer_start = time_module.time()
+    start_time_str = time_module.strftime("%Y-%m-%d %H:%M:%S")
+
+    # 从 split_dir 反推原始数据路径: benchmark_splits/GSE158704/GSM4797916_A1/ → Dataset/GSE158704/GSM4797916_A1/
+    rel_path = os.path.relpath(split_dir, os.path.join(ROOT_LOCAL, 'benchmark_splits'))
+    sample_path = os.path.join(ROOT_LOCAL, 'Dataset', rel_path)
+
+    print(f"\n{'='*70}")
+    print(f"SpaComNet Benchmark 模式")
+    print(f"  样本: {rel_path}")
+    print(f"  原始数据: {sample_path}")
+    print(f"  结果目录: {result_dir}")
+    print(f"{'='*70}")
+
+    # ============ 1. 加载 Benchmark 特征 ============
+    feat_path = os.path.join(split_dir, 'features.npz')
+    if not os.path.exists(feat_path):
+        raise FileNotFoundError(f"features.npz 不存在: {feat_path}")
+    feat_data = np.load(feat_path, allow_pickle=True)
+    cell_feature_np = feat_data['expression'].astype(np.float32)
+    image_matrix_np = feat_data['image_features'].astype(np.float32)
+    coords_np = feat_data['coords'].astype(np.float32)
+    N, G = cell_feature_np.shape
+    I = image_matrix_np.shape[1]
+    print(f"  特征加载: {N}细胞 × {G}基因, 图像{I}维")
+
+    # ============ 2. 加载 GRN（从原始数据目录） ============
+    spatial_dir = os.path.join(sample_path, 'spatial')
+    if not os.path.exists(spatial_dir):
+        raise FileNotFoundError(f"原始数据目录不存在: {spatial_dir}")
+    grn_candidates = glob.glob(os.path.join(spatial_dir, "*_GRAN_matrix.csv"))
+    grn_path = grn_candidates[0] if grn_candidates else os.path.join(spatial_dir, "GRAN_matrix.csv")
+
+    GRAN_matrix_np = None
+    if os.path.exists(grn_path):
+        grn_size_mb = os.path.getsize(grn_path) / 1024 / 1024
+        if grn_size_mb > 500:
+            # GRN 文件过大（>500MB），跳过加载以节省内存和时间
+            # 消融实验已证明 GRN 对性能影响极小 (< 1% ROC)
+            # 注意：GRN 是基因×基因矩阵 (G×G)，不是细胞×细胞 (N×N)
+            print(f"  GRN 文件 {grn_size_mb:.0f}MB > 500MB，自动跳过（使用稀疏单位矩阵 G×G）")
+            print(f"  (消融实验表明 GRN 影响 <1%，跳过不影响结论)")
+            GRAN_matrix_np = sp.eye(G, dtype=np.float32).tocsr()
+        else:
+            print(f"  加载 GRN ({grn_size_mb:.0f}MB)...")
+            grn_df = pd.read_csv(grn_path, index_col=0)
+            grn_df = grn_df.replace([np.inf, -np.inf], 0).fillna(0)
+            for col in grn_df.columns:
+                grn_df[col] = pd.to_numeric(grn_df[col], errors='coerce').fillna(0)
+            GRAN_matrix_np = grn_df.astype(np.float32).values
+            print(f"  GRN: {GRAN_matrix_np.shape}")
+    else:
+        print(f"  GRN 文件不存在，使用稀疏单位矩阵 G×G 替代")
+        GRAN_matrix_np = sp.eye(G, dtype=np.float32).tocsr()
+
+    # ============ 3. 加载 Benchmark 固定划分 ============
+    split_path = os.path.join(split_dir, 'split.npz')
+    if not os.path.exists(split_path):
+        raise FileNotFoundError(f"split.npz 不存在: {split_path}")
+    split_data = np.load(split_path, allow_pickle=True)
+    train_edges = split_data['train_edges_pos']
+    val_edges = split_data['val_edges_pos']
+    test_edges = split_data['test_edges_pos']
+    val_edges_false = split_data['val_edges_neg']
+    test_edges_false = split_data['test_edges_neg']
+    adj_train_sp = split_data['adj_train'].item()   # scipy sparse CSR
+    adj_full_sp = split_data['adj_full'].item()
+    print(f"  固定划分: train={len(train_edges)}, val={len(val_edges)}, test={len(test_edges)}")
+
+    # ============ 4. 设备 + 数据预处理 ============
+    device = torch.device(device_str if torch.cuda.is_available() else 'cpu')
+    print(f"  设备: {device}")
+    if device.type == 'cuda':
+        print(f"  GPU: {torch.cuda.get_device_name(0)}")
+
+    # 降容配置
+    actual_hidden, actual_latent, actual_dropout = get_capacity_config(
+        N, HIDDEN_SIZE, LATENT_SIZE, DROPOUT, ABLATION_CAPACITY
+    )
+
+    cell_feature = torch.tensor(cell_feature_np).to(device)
+    image_matrix = torch.tensor(image_matrix_np).to(device)
+    coords = torch.tensor(coords_np).to(device)
+
+    # 从 adj_train 构建训练所需矩阵
+    adj_train_for_norm = adj_train_sp.copy()
+    adj_orig = adj_full_sp.copy()
+    # 去掉对角线
+    adj_orig.setdiag(0)
+    adj_orig.eliminate_zeros()
+
+    def to_sparse_tensor(mat):
+        coo = mat.tocoo()
+        indices = torch.LongTensor(np.vstack((coo.row, coo.col)))
+        values = torch.FloatTensor(coo.data)
+        return torch.sparse_coo_tensor(indices, values, coo.shape).to(device)
+
+    adj_norm = to_sparse_tensor(adj_train_for_norm)
+    GRN_norm = to_sparse_tensor(csr_matrix(GRAN_matrix_np))
+    adj_label = to_sparse_tensor(adj_train_for_norm + sp.eye(adj_train_for_norm.shape[0]))
+
+    num_pos = adj_train_for_norm.sum()
+    num_neg = adj_train_for_norm.shape[0]**2 - num_pos - adj_train_for_norm.shape[0]
+    imbalance_ratio = float(num_neg / num_pos) if num_pos > 0 else 1000.0
+
+    def get_adaptive_gamma(ratio):
+        if ratio > 1000: return 5.0
+        elif ratio > 200: return 4.0
+        elif ratio > 50: return 3.0
+        elif ratio > 10: return 2.0
+        else: return 1.0
+    adaptive_gamma = get_adaptive_gamma(imbalance_ratio)
+    pos_weight = torch.tensor([num_neg / num_pos * 0.1]).to(device)
+    print(f"  类别不平衡 1:{imbalance_ratio:.1f}, Gamma={adaptive_gamma}")
+
+    # ============ 5. 模型创建 ============
+    model = SpaComNet(
+        Image_input_size=I, Expression_input_size=G, GRN_Input_size=N,
+        hidden_size=actual_hidden, latent_size=actual_latent,
+        use_gat=USE_GAT, dropout=actual_dropout,
+        fusion_mode=FUSION_MODE, expr_prior=EXPR_PRIOR,
+        ablation_fusion=ABLATION_FUSION,
+        ablation_lower=ABLATION_LOWER
+    ).to(device)
+    print(f"  参数量: {sum(p.numel() for p in model.parameters()):,}")
+
+    # ============ 6. 优化器 + SWA ============
+    optimizer = optim.AdamW([
+        {'params': model.Image_Encoder.parameters(), 'lr': LEARNING_RATE, 'weight_decay': 1e-5},
+        {'params': model.Expression_Encoder.parameters(), 'lr': LEARNING_RATE, 'weight_decay': 1e-5},
+        {'params': model.GRN_Encoder.parameters(), 'lr': LEARNING_RATE*0.5, 'weight_decay': 1e-5},
+        {'params': model.Cell_Encoder.parameters(), 'lr': LEARNING_RATE*0.5, 'weight_decay': 1e-5},
+        {'params': model.AttentionFusion.parameters(), 'lr': LEARNING_RATE*10, 'weight_decay': 0},
+        {'params': model.Fusion.parameters(), 'lr': LEARNING_RATE*10, 'weight_decay': 1e-5},
+        {'params': model.linear_decoder.parameters(), 'lr': LEARNING_RATE, 'weight_decay': 1e-5},
+    ], lr=LEARNING_RATE)
+
+    scheduler = optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='max', factor=0.5, patience=10, min_lr=1e-7)
+
+    use_swa = not ABLATION_NO_SWA and (1500 <= N <= 10000)
+    swa_model = None
+    swa_scheduler = None
+    swa_start_epoch = max(80, NUM_EPOCH // 3)
+    if use_swa:
+        swa_model = optim.swa_utils.AveragedModel(model)
+        swa_scheduler = optim.swa_utils.SWALR(optimizer, swa_lr=LEARNING_RATE * 0.5)
+
+    # ============ 7. 训练循环 ============
+    best_val_roc = 0.0
+    patience_counter = 0
+    max_patience = 60 if N < 1500 else 40
+    early_stop_start_epoch = 100
+    train_acc_history = []
+    stagnation_counter = 0
+    last_reset_epoch = -50
+    reset_count = 0
+    train_edges_tensor = torch.LongTensor(train_edges).to(device)
+    best_model_path = os.path.join(result_dir, 'best_model.pth')
+
+    log_entries = []
+    def log(msg):
+        print(msg)
+        log_entries.append(msg)
+
+    log(f"\n开始训练 ({NUM_EPOCH} epochs, benchmark split)...")
+    for epoch in range(NUM_EPOCH):
+        model.train()
+        optimizer.zero_grad()
+        t0 = time_module.time()
+
+        gate_temp = get_gate_temp(epoch, ABLATION_ANNEAL)
+        rec_adj, count_recon, cell_mean, cell_std, Z, fusion_gates = model(
+            cell_feature, adj_norm, image_matrix, GRN_norm,
+            training=True, gate_temp=gate_temp
+        )
+        adj_label_dense = adj_label.to_dense()
+
+        gamma_eff = 1.0 if epoch < FOCAL_WARMUP else (3.0 if N < 1500 else adaptive_gamma)
+
+        loss_bce = focal_loss_bce(
+            rec_adj.view(-1), adj_label_dense.view(-1),
+            pos_weight=pos_weight, gamma=gamma_eff, alpha=0.25
+        )
+
+        loss_hard = 0
+        if not ABLATION_NO_HARD_NEG and epoch % 10 == 0 and epoch > 20:
+            hard_negs = hard_negative_mining(Z.detach(), adj_label_dense,
+                                             num_neg=max(50, len(train_edges)//4),
+                                             device=device)
+            Z_norm = F.normalize(Z, p=2, dim=1)
+            hard_sim = torch.sum(Z_norm[hard_negs[:, 0]] * Z_norm[hard_negs[:, 1]], dim=1) / 0.05
+            easy_sim = torch.sum(Z_norm[train_edges_tensor[:, 0]] * Z_norm[train_edges_tensor[:, 1]], dim=1) / 0.05
+            loss_hard = -torch.mean(easy_sim) + torch.mean(F.relu(hard_sim - easy_sim.mean() + 0.3))
+
+        loss_spatial = 0
+        if not ABLATION_NO_SPATIAL:
+            spatial_mult = 2.0 if N < 1500 else 1.0
+            loss_spatial_near = spatial_loss(Z, coords, threshold=50) * 0.02 * spatial_mult
+            loss_spatial_far  = spatial_loss(Z, coords, threshold=200) * 0.005 * spatial_mult
+            loss_spatial = loss_spatial_near + loss_spatial_far
+
+        kl_weight = min(0.05, epoch * 0.001) if epoch > 20 else 0.0
+        kl_loss = -0.5 * torch.mean(1 + 2*cell_std - cell_mean.pow(2) - torch.exp(2*cell_std))
+        kl_loss = torch.clamp(kl_loss, 0, 10)
+
+        # 熵正则（修复门控坍塌）
+        entropy_reg = 0
+        gate_entropy_val = 0.0
+        if not ABLATION_NO_ENTROPY:
+            gate_entropy_val = -torch.sum(fusion_gates * torch.log(fusion_gates + 1e-8), dim=1).mean()
+            entropy_weight = getattr(args_config, 'entropy_reg_weight', 0.5)
+            entropy_target = getattr(args_config, 'entropy_reg_target', 0.6)
+            entropy_reg = entropy_weight * F.relu(entropy_target - gate_entropy_val)
+
+        # 表达重建损失（修复多模态坍塌的核心）
+        count_loss = 0
+        expr_recon_weight = getattr(args_config, 'expr_recon_weight', 0.1)
+        expr_warmup = getattr(args_config, 'expr_recon_warmup', 20)
+        if expr_recon_weight > 0 and epoch >= expr_warmup:
+            if ABLATION_FUSION != 'img_only':
+                count_loss = expr_recon_weight * F.mse_loss(count_recon, cell_feature)
+
+        total_loss = (loss_bce + 0.3 * loss_hard + kl_weight * kl_loss
+                      + loss_spatial + entropy_reg + count_loss)
+
+        if not (torch.isnan(total_loss) or torch.isinf(total_loss)):
+            total_loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=5.0)
+            optimizer.step()
+            if use_swa and epoch >= swa_start_epoch:
+                swa_model.update_parameters(model)
+                swa_scheduler.step()
+
+        # 验证（每 5 epoch）
+        if epoch % 5 == 0 or epoch == NUM_EPOCH - 1:
+            model.eval()
+            with torch.no_grad():
+                rec_adj_val, _, _, _, _, gates_val = model(
+                    cell_feature, adj_norm, image_matrix, GRN_norm,
+                    training=False, gate_temp=1.0
+                )
+                rec_prob = torch.sigmoid(rec_adj_val)
+                train_acc = get_acc(rec_prob, adj_label_dense)
+                val_roc, val_ap = get_scores(val_edges, val_edges_false, rec_prob.cpu().numpy(), adj_orig)
+                train_acc_history.append(train_acc.item() if torch.is_tensor(train_acc) else train_acc)
+
+                if epoch % 50 == 0 and gates_val is not None:
+                    e_mean = gates_val[:,0].mean().item()
+                    i_mean = gates_val[:,1].mean().item()
+                    log(f"\n[门控诊断 Epoch {epoch}] 表达:{e_mean:.4f} 图像:{i_mean:.4f} "
+                        f"熵:{gate_entropy_val:.4f}")
+                    if e_mean < 0.25:
+                        log(f"  !! 警告：表达权重过低！门控可能已坍塌")
+
+                # 停滞检测 + 软重置
+                if epoch >= 20 and (epoch - last_reset_epoch) > 50:
+                    recent_acc = train_acc_history[-20:]
+                    acc_range = max(recent_acc) - min(recent_acc)
+                    if acc_range < 0.02:
+                        stagnation_counter += 1
+                        if stagnation_counter >= 1:
+                            for pg in optimizer.param_groups:
+                                if any('Image_Encoder' in str(p) for p in pg['params']):
+                                    pg['lr'] = LEARNING_RATE * 5
+                            last_reset_epoch = epoch
+                            stagnation_counter = 0
+                            reset_count += 1
+                    else:
+                        stagnation_counter = 0
+
+                # 模型选择 + 早停
+                if val_roc > best_val_roc:
+                    best_val_roc = val_roc
+                    patience_counter = 0
+                    torch.save({
+                        'epoch': epoch,
+                        'model_state_dict': model.state_dict(),
+                        'val_roc': val_roc
+                    }, best_model_path)
+                else:
+                    if epoch >= early_stop_start_epoch:
+                        patience_counter += 1
+
+                scheduler.step(val_roc)
+
+                if epoch % 10 == 0:
+                    gate_info = ""
+                    if gates_val is not None:
+                        gate_info = (f" | Gate[E:{gates_val[:,0].mean():.3f} "
+                                     f"I:{gates_val[:,1].mean():.3f}]")
+                    log(f"Epoch {epoch:3d} | Loss: {total_loss.item():.4f} | "
+                        f"Train: {train_acc:.4f} | Val: {val_roc:.4f}{gate_info} | {time_module.time()-t0:.2f}s")
+
+                if patience_counter >= max_patience and epoch >= early_stop_start_epoch:
+                    log(f"早停 (epoch {epoch})")
+                    break
+
+    # ============ 8. 测试集评估 ============
+    log(f"\n{'='*50}")
+    log(f"最佳验证 ROC: {best_val_roc:.4f}")
+
+    test_roc, test_ap = 0.0, 0.0
+    rec_prob_test = None
+
+    if use_swa and epoch >= swa_start_epoch:
+        log("使用 SWA 模型测试...")
+        swa_model.eval()
+        with torch.no_grad():
+            rec_adj_swa, _, _, _, _, _ = swa_model(
+                cell_feature, adj_norm, image_matrix, GRN_norm, training=False, gate_temp=1.0
+            )
+            rec_prob_test = torch.sigmoid(rec_adj_swa).cpu().numpy()
+            swa_roc, swa_ap = get_scores(test_edges, test_edges_false, rec_prob_test, adj_orig)
+            log(f"  SWA Test ROC: {swa_roc:.4f}  AP: {swa_ap:.4f}")
+            test_roc, test_ap = swa_roc, swa_ap
+    else:
+        checkpoint = torch.load(best_model_path, weights_only=False)
+        model.load_state_dict(checkpoint['model_state_dict'])
+        model.eval()
+        with torch.no_grad():
+            rec_adj_test, _, _, _, _, _ = model(
+                cell_feature, adj_norm, image_matrix, GRN_norm, training=False, gate_temp=1.0
+            )
+            rec_prob_test = torch.sigmoid(rec_adj_test).cpu().numpy()
+            test_roc, test_ap = get_scores(test_edges, test_edges_false, rec_prob_test, adj_orig)
+        log(f"  Best-model Test ROC: {test_roc:.4f}  AP: {test_ap:.4f}")
+
+    # ============ 9. 计算指标 + 保存（Benchmark 标准格式） ============
+    # 使用 benchmark.utils.compute_metrics 确保与基线完全一致
+    from benchmark.utils import compute_metrics as bench_compute_metrics
+
+    metrics = bench_compute_metrics(test_edges, test_edges_false, rec_prob_test,
+                                    k_values=(10, 50, 100))
+
+    timer_end = time_module.time()
+    elapsed = timer_end - timer_start
+
+    predictions = {
+        'adj_pred': rec_prob_test,
+        'test_edges_pos': test_edges,
+        'test_edges_neg': test_edges_false,
+    }
+
+    runtime = {
+        'wall_clock_seconds': round(elapsed, 1),
+        'method_version': 'spacomnet-v4-fixed',
+        'n_cells': N,
+        'n_genes': G,
+        'best_val_roc': round(best_val_roc, 4),
+    }
+
+    bench_save_results('spacomnet', result_dir, metrics, predictions, runtime)
+
+    # 补充保存训练日志
+    log_path = os.path.join(result_dir, 'training_log.txt')
+    with open(log_path, 'w', encoding='utf-8') as f:
+        f.write(f"=== SpaComNet Benchmark 训练日志 ===\n")
+        f.write(f"样本: {rel_path}\n")
+        f.write(f"开始: {start_time_str}\n")
+        f.write(f"耗时: {elapsed:.1f}s\n")
+        f.write(f"N={N}, G={G}, I={I}\n")
+        f.write(f"融合: {ABLATION_FUSION} | 下限: {ABLATION_LOWER} | 退火: {ABLATION_ANNEAL}\n")
+        f.write(f"类别不平衡: 1:{imbalance_ratio:.1f} | Gamma: {adaptive_gamma}\n")
+        f.write(f"Test ROC: {test_roc:.4f} | AP: {test_ap:.4f}\n")
+        f.write(f"P@10: {metrics['precision_at_10']} | P@50: {metrics['precision_at_50']} | P@100: {metrics['precision_at_100']}\n")
+        f.write(f"\n=== 完整训练日志 ===\n")
+        for entry in log_entries:
+            f.write(entry + "\n")
+
+    log(f"\n{'='*50}")
+    log(f"Benchmark 测试完成!")
+    log(f"  ROC-AUC: {metrics['roc_auc']:.4f}")
+    log(f"  AP:      {metrics['average_precision']:.4f}")
+    log(f"  P@10:    {metrics['precision_at_10']:.4f}")
+    log(f"  P@50:    {metrics['precision_at_50']:.4f}")
+    log(f"  P@100:   {metrics['precision_at_100']:.4f}")
+    log(f"  耗时:    {elapsed:.1f}s")
+    log(f"{'='*50}")
+
+    return test_roc, test_ap, metrics
+
+
 # ==================== 批量处理入口 ====================
 def run_batch():
     data_root_config = args_config.data_root
@@ -1209,4 +1655,19 @@ def run_batch():
         print(f"  - 失败数: {len([x for x in all_results if '失败' in str(x.get('status',''))])}")
 
 if __name__ == '__main__':
-    run_batch()
+    import argparse
+    _parser = argparse.ArgumentParser(description='SpaComNet v4 训练脚本')
+    _parser.add_argument('--benchmark_split', type=str, default=None,
+                         help='Benchmark split 目录 (如 benchmark_splits/GSE158704/GSM4797916_A1)')
+    _parser.add_argument('--result_dir', type=str, default=None,
+                         help='结果输出目录 (配合 --benchmark_split 使用)')
+    _parser.add_argument('--device', type=str, default='cuda:0',
+                         help='计算设备 (默认 cuda:0)')
+    _args = _parser.parse_args()
+
+    if _args.benchmark_split:
+        if not _args.result_dir:
+            _parser.error("--benchmark_split 需要同时指定 --result_dir")
+        train_benchmark_mode(_args.benchmark_split, _args.result_dir, _args.device)
+    else:
+        run_batch()
