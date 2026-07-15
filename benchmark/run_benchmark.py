@@ -39,11 +39,15 @@ from benchmark.config import (
 METHOD_SCRIPT = {
     'xgboost': 'benchmark/baselines/xgboost_baseline.py',
     'gcng': 'benchmark/baselines/gcng_baseline.py',
+    'image_gcn': 'benchmark/baselines/image_gcn_baseline.py',
+    'spatial_gcn': 'benchmark/baselines/spatial_gcn_baseline.py',
+    'spatial_gat': 'benchmark/baselines/spatial_gat_baseline.py',
     'commot': 'benchmark/external/commot_wrapper.py',
     'stlearn': 'benchmark/external/stlearn_wrapper.py',
     'cellphonedb': 'benchmark/external/cellphonedb_wrapper.py',
     'cellchat': 'benchmark/external/cellchat_wrapper.py',
     'deepcci': 'benchmark/external/deepcci_wrapper.py',
+    'deeplinc': 'benchmark/external/deeplinc_wrapper.py',
     'spacomnet': 'train_v4.py',
 }
 
@@ -122,6 +126,8 @@ def run_method(method, split_dir, result_dir, device='cuda:0', seed=42, log_file
             cmd,
             capture_output=True,
             text=True,
+            encoding='utf-8',
+            errors='replace',
             timeout=7200,  # 2小时超时
             cwd=ROOT,
         )
@@ -129,7 +135,7 @@ def run_method(method, split_dir, result_dir, device='cuda:0', seed=42, log_file
         if log_file:
             os.makedirs(os.path.dirname(log_file), exist_ok=True)
             with open(log_file, 'w', encoding='utf-8') as f:
-                f.write(result.stdout)
+                f.write(result.stdout or "(no stdout)")
                 if result.stderr:
                     f.write("\n\n=== STDERR ===\n")
                     f.write(result.stderr)

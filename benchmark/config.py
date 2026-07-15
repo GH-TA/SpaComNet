@@ -18,11 +18,15 @@ BENCHMARK_DATASETS = [
 BENCHMARK_METHODS = [
     'xgboost',
     'gcng',
+    'image_gcn',
+    'spatial_gcn',
+    'spatial_gat',
     'commot',
     'stlearn',
     'cellphonedb',
     'cellchat',
     'deepcci',
+    'deeplinc',
     'spacomnet',
 ]
 
