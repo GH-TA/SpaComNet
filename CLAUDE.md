@@ -1,25 +1,37 @@
 # CLAUDE.md — SpaComNet 项目说明书
 
-> 最后更新: 2026-07-15 傍晚 | 给下一个 Claude 会话的上下文
+> 最后更新: 2026-07-15 晚间 | 给下一个 Claude 会话的上下文
 
 ---
 
 ## ⚠️ 新会话继续点
 
-**当前状态**: 12 个方法 × 5 样本 Benchmark 全部跑完。DeepLinc 已集成（师姐要求）。
+**当前状态**: 12 方法完整 Benchmark + DeepLinc已集成 + 任务三（少样本）A1初步完成
 
-**🔴 已决策 — 不再讨论**:
-- ✅ SpatialGCN/ImageGCN 纯链路预测赢 SpaComNet — 已接受，原因是任务设计问题
-- ✅ 关键洞察: 当前 benchmark 本质是 transductive graph completion，不是真正 CCI
-- ✅ 对应方案: 设计四个新 benchmark 任务让 SpaComNet 的 GRN/Gate/Attention 发挥价值
+**🔴 紧急待决策 — 少样本结果出乎意料**:
+| Method | 100% edges | 20% edges | Δ | 训练方式 |
+|--------|:---:|:---:|:--:|------|
+| XGBoost | 0.945 | 0.925 | **-2%** | 边级采样 ← 最稳健 |
+| SpatialGCN | 0.982 | 0.804 | **-18%** | 边级采样 |
+| SpaComNet | 0.931 | **0.508** | **-42%** | 全矩阵重建 ← 崩溃 |
 
-**📋 下一步 — 四个新 CCI 任务** (见 .claude/memory/real-cci-tasks.md):
-1. ⭐ **少样本通讯预测** (Few-Shot CCI) — 最优先, 半天出结果
-   - Subsample train edges (5%/10%/20%/50%/100%) → 画性能曲线
-   - SpatialGCN 预期在 20% 以下崩溃, SpaComNet 靠 GRN 先验平缓下降
-2. ⭐⭐ **跨区域泛化** (Cross-Region) — 按空间坐标划分 train/test
-3. ⭐⭐ **细胞类型间通讯** (Cross-Cell-Type) — 只评估异型细胞通讯
-4. ⭐⭐⭐ **通讯方向预测** (Directed CCI) — 预测 A→B 方向
+**SpaComNet 崩溃原因**: VGAE 训练用全邻接矩阵 BCE (N² 位置)，20% 边时 99.98% 为零，模型学到「全预测零」。
+
+**🔴 需要决策** (开新对话第一件事):
+- [ ] 选项 A: 接受此结果，SpaComNet 不适合少样本——转做任务一（跨区域泛化）
+- [ ] 选项 B: 给 train_v4.py 加 `--few_shot` 边级损失模式 (~20行)，让 SpaComNet 在少样本下也用边级采样
+
+**已完成**:
+- ✅ `benchmark/run_few_shot.py` — 少样本编排器 (已测试，SpatialGCN+XGBoost 正常工作)
+- ✅ `benchmark/compare_few_shot.py` — 汇总图表脚本
+- ✅ SpaComNet 路径兼容已修复 (shadow spatial 目录)
+- ⚠️ SpaComNet 全矩阵训练在少样本崩溃 — 待修复
+
+**四个新任务优先级**:
+1. ⭐ 任务三 (少样本) — A1 初步完成，SpaComNet 需要修复
+2. ⭐⭐ **任务一 (跨区域泛化)** — 如果选项A，这是下一个突破口
+3. ⭐⭐ 任务二 (跨细胞类型)
+4. ⭐⭐⭐ 任务四 (方向预测)
 
 **环境**:
 - PowerShell: `$PY` 已通过 profile 自动设置

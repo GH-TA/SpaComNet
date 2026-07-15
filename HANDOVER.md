@@ -1,23 +1,36 @@
 # SpaComNet 项目交接文档
 
-> 最后更新: 2026-07-15 凌晨 | 作者: ygh
+> 最后更新: 2026-07-15 晚间 | 作者: ygh
 
 ---
 
 ## 一、当前状态总览
 
-### ✅ 全部完成
+### ✅ 已完成
 
 | 模块 | 状态 | 关键结果 |
 |------|:--:|------|
-| 多模态坍塌修复 | ✅ | Gate E: 0.05→0.55, 双模态均衡 |
-| 基线数据泄露修复 | ✅ | XGBoost 0.996→0.924, GCNG 0.995→0.824 |
-| XGBoost 基线 | ✅ | 5样本 Mean=0.902 |
-| GCNG 基线 | ✅ | 5样本 Mean=0.817 |
-| SpaComNet Benchmark | ✅ | 5/5 样本, Mean=0.940 |
-| GSE299573 基线 | ✅ | XGBoost 0.814, GCNG 0.790 |
-| 外部方法集成 | ✅ | 5 个 wrapper (CPB/Chat/COMMOT/stLearn/DeepCCI) |
-| 强 GNN 基线 | ✅ | SpatialGCN/ImageGCN/SpatialGAT |
+| 多模态坍塌修复 | ✅ | Gate E: 0.05→0.55 |
+| 数据泄露修复 | ✅ | Spatial k-NN→adj_train |
+| 12方法完整Benchmark | ✅ | 包括 DeepLinc |
+| DeepLinc 集成 | ✅ | Mean=0.823, 排名第5 |
+| 少样本实验框架 | ✅ | run_few_shot.py + compare_few_shot.py |
+| 少样本 A1 初测 | ✅ | XGBoost/SpatialGCN 完成 |
+
+### 🔴 待决策
+
+- **SpaComNet 少样本崩溃**: 全矩阵 BCE 在 20% 边时彻底失败 (ROC=0.51)
+  - 选项 A: 诚实接受限制，转做任务一（跨区域泛化）
+  - 选项 B: 加 `--edge_level_loss` 修复 SpaComNet
+
+### 📋 四个新 CCI 任务进度
+
+| # | 任务 | 状态 | 备注 |
+|---|------|:--:|------|
+| 3 | 少样本预测 | 🔴 A1 部分完成 | SpaComNet需修复, XGBoost/SpatialGCN正常 |
+| 1 | 跨区域泛化 | ⬜ 未开始 | 按空间坐标划分 |
+| 2 | 细胞类型间通讯 | ⬜ 未开始 | |
+| 4 | 通讯方向预测 | ⬜ 未开始 | |
 | Benchmark 管线 | ✅ | 11方法×5样本完整运行 |
 | VS Code 配置 | ✅ | launch.json + tasks.json + settings.json |
 | 文档 | ✅ | CLAUDE.md + HANDOVER.md + README.md |
