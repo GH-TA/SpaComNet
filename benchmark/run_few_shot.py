@@ -132,7 +132,7 @@ def create_shadow_spatial(split_dir, ratio, seed):
 # 运行方法
 # ═══════════════════════════════════════════════════════════
 
-def run_method(method, split_dir, result_dir, device='cuda:0', seed=42):
+def run_method(method, split_dir, result_dir, device='cuda:0', seed=42, ratio=1.0):
     script = METHOD_SCRIPT.get(method)
     if script is None:
         return False, f"No script for {method}"
@@ -145,6 +145,9 @@ def run_method(method, split_dir, result_dir, device='cuda:0', seed=42):
                '--benchmark_split', split_dir,
                '--result_dir', result_dir,
                '--device', device]
+        # 只在低比例 (< 0.5) 时启用边级损失；高比例时全矩阵 BCE 更优
+        if ratio < 0.5:
+            cmd.append('--few_shot')
     else:
         cmd = [PYTHON_EXE, script_path,
                '--split_dir', split_dir,
@@ -285,7 +288,7 @@ def main():
                             print(f"  CMD: {PYTHON_EXE} {script} --split_dir {temp_split_dir} --result_dir {result_dir}")
                         continue
 
-                    ok, result = run_method(method, temp_split_dir, result_dir, args.device, seed=42)
+                    ok, result = run_method(method, temp_split_dir, result_dir, args.device, seed=42, ratio=ratio)
                     if ok:
                         print(f"  ✅ ROC-AUC = {result:.4f}")
                         progress[key] = 'ok'

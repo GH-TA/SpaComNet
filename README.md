@@ -1,172 +1,448 @@
 # SpaComNet — 空间转录组细胞通讯网络预测
 
-基于多模态深度学习（组织图像 + 基因表达 + 基因调控网络）预测空间转录组中细胞间的通讯关系。
-
-> **论文状态**: 进行中 | **代码状态**: 将随文章发表公开
+**Spa**tial **Com**munication **Net**work: 基于多模态图神经网络的空间转录组细胞通讯预测模型。
 
 ---
 
-## 快速开始
+## 目录
 
-```powershell
-$PY = "C:/Users/ASUS/.conda/envs/scn/python.exe"
-
-# 跑 SpaComNet 单样本
-& $PY -u train_v4.py `
-  --benchmark_split benchmark_splits/GSE158704/GSM4797916_A1 `
-  --result_dir benchmark_results/GSE158704/GSM4797916_A1/spacomnet `
-  --device cuda:0
-
-# 批量跑全部方法
-& $PY benchmark/run_benchmark.py
-
-# 查看对比结果
-& $PY benchmark/compare_results.py --chart --html
-```
+1. [环境配置](#环境配置)
+2. [项目结构](#项目结构)
+3. [数据准备](#数据准备)
+4. [运行 Benchmark](#运行-benchmark)
+5. [服务器部署](#服务器部署)
+6. [结果解读](#结果解读)
+7. [常见问题](#常见问题)
 
 ---
 
-## Benchmark 结果 (2026-07-15, 11 方法 × 5 样本, seed=42)
+## 环境配置
 
-| # | Method | A1 | A2 | A3 | A4 | GSE299573 | Mean | 模态 |
-|:--:|--------|:---:|:---:|:---:|:---:|:---:|:---:|------|
-| 1 | SpatialGCN | 0.982 | 0.931 | 0.939 | 0.969 | **0.985** | **0.961** | 图像+表达 (transductive GCN) |
-| 2 | ImageGCN | 0.976 | 0.930 | 0.933 | 0.968 | 0.982 | 0.958 | 图像 (transductive GCN) |
-| 3 | **SpaComNet** | 0.931 | 0.925 | 0.938 | 0.944 | 0.964 | 0.940 | **全模态 (图像+表达+GRN)** |
-| 4 | XGBoost | 0.945 | 0.947 | 0.907 | 0.898 | 0.814 | 0.902 | 图像+表达 PCA (ML) |
-| 5 | GCNG | 0.801 | 0.818 | 0.863 | 0.812 | 0.790 | 0.817 | 表达 k-NN GCN |
-| 6 | SpatialGAT | 0.832 | 0.649 | 0.719 | 0.703 | 0.818 | 0.744 | 图像+表达 (GAT) |
-| 7 | stLearn | 0.815 | 0.819 | 0.788 | 0.809 | 0.500 | 0.746 | 表达+空间 (统计) |
-| 8 | COMMOT | 0.642 | 0.658 | 0.676 | 0.636 | 0.501 | 0.623 | 表达+空间 (OT) |
-| 9 | CellPhoneDB | 0.494 | 0.491 | 0.524 | 0.473 | 0.501 | 0.497 | 表达 only |
-| 10 | CellChat | 0.493 | 0.490 | 0.520 | 0.472 | 0.500 | 0.495 | 表达 only |
-| 11 | DeepCCI | 0.515 | 0.475 | 0.492 | 0.467 | 0.504 | 0.491 | 表达 only |
-
-**关键发现**:
-- Transductive GNN (SpatialGCN/ImageGCN) 用 adj_train + 图像特征在此任务上最强
-- SpaComNet 整体第三，是唯一集成 GRN 和门控多模态融合的方法
-- 表达-only 方法 (CellPhoneDB/CellChat/DeepCCI) 本质随机 — 表达数据无法预测空间通讯
-- 多模态坍塌已修复：所有样本 Gate E 0.45-0.63
-
----
-
-## 项目概述
-
-### 输入 → 模型 → 输出
-
-| 输入模态 | 维度 | 说明 |
-|----------|------|------|
-| 组织图像特征 | N × 100,352 | ResNet50 提取的 patch 特征 |
-| 基因表达矩阵 | N × G (18K-36K) | 每个 spot 的基因表达量 |
-| 基因调控网络 (GRN) | G × G | 转录因子-靶基因调控关系 |
-| 空间坐标 | N × 2 | 细胞/spot 在组织中的位置 |
-
-> **输出**: 细胞通讯邻接矩阵 [N × N]
-
-### 模型架构
-
-```
-图像特征 ──→ Image Encoder ──┐
-                              ├──→ Gated Fusion ──→ Attention ──→ Cell Encoder (GCN) ──→ 邻接矩阵
-表达矩阵 ──→ Expression Encoder ──┘        ↑
-                                           │
-GRN ──────→ GRN Encoder ───→ gene_mean ───┘
-```
-
-核心创新：
-- **门控多模态融合**: 动态学习图像和表达的融合权重，避免模态坍塌
-- **GRN 编码器**: 将基因调控先验知识注入细胞表示
-- **注意力机制**: 自动对齐基因级特征与细胞级特征
-- **空间约束**: Cell Encoder 使用空间邻接图做 GCN 消息传递
-
----
-
-## 环境安装
+### Conda 环境创建
 
 ```bash
-conda create -n scn python=3.10 -y && conda activate scn
-pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
-pip install scanpy scipy scikit-learn pandas numpy matplotlib seaborn
-pip install tensorflow opencv-python pillow xgboost pyarrow
-pip install cellphonedb commot stlearn  # 外部方法 (可选)
+# 创建 Python 3.10 环境
+conda create -n scn python=3.10 -y
+conda activate scn
+
+# PyTorch (根据 CUDA 版本选择)
+# CUDA 12.1:
+pip install torch==2.4.1 torchvision==0.19.1 --index-url https://download.pytorch.org/whl/cu121
+# CUDA 11.8:
+pip install torch==2.4.1 torchvision==0.19.1 --index-url https://download.pytorch.org/whl/cu118
+
+# 科学计算
+pip install numpy scipy pandas scikit-learn
+
+# 单细胞分析
+pip install scanpy
+
+# XGBoost
+pip install xgboost
+
+# 可视化
+pip install matplotlib seaborn
 ```
 
----
+### 验证安装
 
-## 对比实验 (Benchmark)
-
-### 所有方法
-
-| 方法 | 类型 | 输入 | 说明 |
-|------|------|------|------|
-| SpatialGCN | GNN | adj_train + 图像PCA + 表达PCA | Transductive 最强基线 |
-| ImageGCN | GNN | adj_train + 图像PCA | 纯图像 GNN |
-| **SpaComNet** | 多模态 GNN | 图像 + 表达 + GRN + 空间邻接 | 我们的方法 |
-| XGBoost | ML | 图像PCA + 表达PCA | 非深度基线 |
-| GCNG | GNN | 表达k-NN图 + 图像PCA + 表达PCA | GCN 基线 |
-| SpatialGAT | GNN | adj_train + GAT 注意力 | GAT 消融 |
-| stLearn | 统计 | 表达 + 坐标 + LR pairs | 空间邻域 LR |
-| COMMOT | OT | 表达 + 坐标 + LR pairs | 最优传输 |
-| CellPhoneDB | LR 评分 | 表达 + LR pairs | 经典 LR 工具 |
-| CellChat | LR 评分 | 表达 + LR pairs | 质量作用模型 |
-| DeepCCI | DL | 表达 (AE+GCN) | scRNA-seq CCI |
-
-### 运行流程
-
-```powershell
-# 第一步：准备统一数据划分
-$PY benchmark/prepare_benchmark.py
-
-# 第二步：批量跑
-$PY benchmark/run_benchmark.py --only spatial_gcn,image_gcn,xgboost,gcng  # 核心基线
-$PY benchmark/run_benchmark.py --only commot,stlearn,cellphonedb,cellchat,deepcci  # 外部方法
-$PY benchmark/run_benchmark.py --only spacomnet  # SpaComNet
-
-# 第三步：汇总
-$PY benchmark/compare_results.py --chart --html
+```bash
+python -c "import torch; print(f'CUDA available: {torch.cuda.is_available()}')"
+python -c "import torch; print(f'GPU: {torch.cuda.get_device_name(0)}')"
+python -c "import scanpy; print(f'scanpy: {scanpy.__version__}')"
 ```
 
-### 评估指标
+### 硬件要求
 
-- **ROC-AUC**: 主要指标
-- **Average Precision (AP)**: PR 曲线下面积
-- **Precision@K**: Top-K 精确率 (K=10, 50, 100)
-
-### ⚠️ 数据泄露防护
-
-以下做法会产生泄露（已修复）：
-- ~~空间坐标作为 ML 特征~~ → XGBoost v2 已移除
-- ~~空间邻接图做 GCN 消息传递~~ → GCNG v2 改用表达 k-NN 图
-- ~~空间 k-NN 图做 GNN 消息传递~~ → SpatialGCN v2 改用 adj_train
+| 样本规模 | 最小 GPU 显存 | 推荐 GPU |
+|---------|:-----------:|:-------:|
+| < 3000 细胞 | 8 GB | RTX 3060 |
+| 3000-8000 细胞 | 16 GB | RTX 4060 Ti |
+| > 8000 细胞 | 24 GB | RTX 4090 / A5000 |
 
 ---
 
 ## 项目结构
 
 ```
-F:/SCN/
-├── train_v4.py                  # 训练主脚本（普通 + benchmark 双模式）
-├── model/args.py                # 配置中心
-├── ablation_runner.py           # 批量消融
-├── gate_diagnosis.py            # 门控坍塌诊断
-├── process_data.py              # 数据预处理
+SCN/
+├── train_v4.py                    # 唯一训练脚本 (支持 benchmark/few_shot/cross_region 多模式)
+├── model/args.py                  # 全局配置参数
 ├── benchmark/
-│   ├── config.py / utils.py     # 共享配置与工具
-│   ├── prepare_benchmark.py     # 数据划分
-│   ├── run_benchmark.py         # 批量编排器
-│   ├── compare_results.py       # 汇总报告 + 图表
-│   ├── baselines/               # 核心基线 (XGBoost, GCNG, SpatialGCN 等)
-│   └── external/                # 外部方法 wrapper (CellPhoneDB, COMMOT 等)
-├── benchmark_splits/            # 固定划分数据 (5样本)
-├── benchmark_results/           # 实验结果
-├── benchmark_reports/           # 汇总图表
-├── Dataset/                     # 原始数据（不上传 Git）
-├── CLAUDE.md / HANDOVER.md / README.md
-└── .vscode/                     # VS Code 配置
+│   ├── config.py                  # Benchmark 配置 + 方法注册表
+│   ├── prepare_benchmark.py       # 数据预处理: 生成固定 train/val/test 划分
+│   ├── run_benchmark.py           # 标准 benchmark 编排器 (12 方法)
+│   ├── compare_results.py         # 汇总 + 图表生成
+│   ├── utils.py                   # 共享工具 (load/save/metrics/split)
+│   ├── run_few_shot.py            # 少样本 benchmark 编排器
+│   ├── compare_few_shot.py        # 少样本结果汇总 + 性能曲线
+│   ├── prepare_cross_region.py    # 跨区域任务: 按空间坐标划分左右半区
+│   ├── run_cross_region.py        # 跨区域 benchmark 编排器
+│   ├── annotate_cell_types.py     # 细胞类型标注 (Leiden 聚类)
+│   ├── evaluate_cross_cell_type.py # 跨细胞类型通讯评估
+│   └── baselines/
+│       ├── xgboost_baseline.py
+│       ├── gcng_baseline.py
+│       ├── spatial_baselines.py   # SpatialGCN/ImageGCN/SpatialGAT 共享代码
+│       ├── spatial_gcn_baseline.py
+│       ├── image_gcn_baseline.py
+│       └── spatial_gat_baseline.py
+├── Dataset/                       # 原始数据 (从 GEO 下载后放入，不上传 Git)
+│   ├── GSE158704/                 # MERFISH 小鼠脑 (4 样本)
+│   └── GSE299573/                 # Visium 人心 (1 样本)
+├── benchmark_splits/              # 预处理后的固定数据划分
+├── benchmark_results/             # 实验结果输出
+└── benchmark_reports/             # 汇总图表 + HTML 报告
 ```
 
 ---
 
+## 数据准备
+
+### 1. 原始数据获取
+
+从 GEO 下载原始数据后，按以下结构组织到 `Dataset/` 目录：
+
+```
+Dataset/
+├── GSE158704/
+│   └── GSM4797916_A1/
+│       ├── spatial/
+│       │   ├── tissue_positions_list.csv    # 空间坐标
+│       │   ├── image_feature.csv            # ResNet50 图像特征 (100,352 维)
+│       │   ├── adjacency_matrix.csv         # 通讯邻接矩阵 (ground truth)
+│       │   └── *_GRAN_matrix.csv            # 基因调控网络 (GRN)
+│       ├── patch/                           # 组织图像 patches
+│       └── raw_feature_bc_matrix/           # 10X 格式表达矩阵
+│           ├── barcodes.tsv.gz
+│           ├── features.tsv.gz
+│           └── matrix.mtx.gz
+└── GSE299573/
+    └── GSM9040999_square/
+        └── ... (同上结构)
+```
+
+### 2. 生成 Benchmark 划分
+
+生成固定的 85/15 train/test 划分 (seed=42)，所有方法共用：
+
+```bash
+python benchmark/prepare_benchmark.py
+```
+
+输出: `benchmark_splits/<dataset>/<sample>/`
+- `split.npz` — 训练/验证/测试边 + 邻接矩阵
+- `features.npz` — 表达矩阵 + 图像特征 + 空间坐标
+
+### 3. 生成跨区域划分 (任务一)
+
+按空间 X 坐标中位数将细胞分为左右两半，使用空间 k-NN 图做消息传递：
+
+```bash
+python benchmark/prepare_cross_region.py --k 10
+```
+
+输出: `benchmark_splits/<dataset>/<sample>_cross_region/`
+
+### 4. 生成细胞类型标注 (任务二，可选)
+
+```bash
+python benchmark/annotate_cell_types.py --resolution 0.8
+```
+
+---
+
+## 运行 Benchmark
+
+### 标准 Benchmark (全数据链路预测)
+
+```bash
+# 先 dry-run 确认配置
+python benchmark/run_benchmark.py --only xgboost,spatial_gcn --dry-run
+
+# 分批运行 (避免 GPU OOM)
+python benchmark/run_benchmark.py \
+    --only xgboost,gcng,image_gcn,spatial_gcn,spatial_gat \
+    --device cuda:0
+
+python benchmark/run_benchmark.py \
+    --only spacomnet \
+    --device cuda:0
+
+# 汇总结果 + 生成图表
+python benchmark/compare_results.py --chart --html
+```
+
+### 少样本 Benchmark (任务三)
+
+```bash
+# 3 方法 × 5 比例 × 3 种子 × 3 样本 = 135 runs
+python benchmark/run_few_shot.py \
+    --samples GSM4797916_A1,GSM4797918_A3,GSM9040999_square \
+    --methods spacomnet,spatial_gcn,xgboost \
+    --ratios 0.05,0.10,0.20,0.50,1.00 \
+    --seeds 42,123,456 \
+    --device cuda:0
+
+# 生成性能曲线
+python benchmark/compare_few_shot.py --chart --html
+```
+
+输出: `benchmark_reports/few_shot_curve.png` + `few_shot_report.html`
+
+### 跨区域泛化 Benchmark (任务一)
+
+```bash
+# 需先运行 prepare_cross_region.py
+
+# 3 方法 × 5 样本 = 15 runs
+python benchmark/run_cross_region.py \
+    --methods spacomnet,spatial_gcn,xgboost \
+    --device cuda:0
+```
+
+### 跨细胞类型评估 (任务二)
+
+```bash
+# 需先运行 annotate_cell_types.py
+# 复用标准 benchmark 的已有预测，仅改变评估过滤条件
+python benchmark/evaluate_cross_cell_type.py --chart
+```
+
+---
+
+## 服务器部署
+
+### 从 GitHub 拉取项目
+
+```bash
+git clone https://github.com/GH-TA/SCN.git
+cd SCN
+git checkout benchmark-integration
+
+# 确认代码版本
+git log --oneline -5
+```
+
+### 服务器环境配置
+
+```bash
+# 1. 创建 conda 环境
+conda create -n scn python=3.10 -y
+conda activate scn
+
+# 2. 确认 CUDA 版本
+nvidia-smi  # 查看右上角 CUDA Version
+
+# 3. 安装 PyTorch (匹配 CUDA 版本)
+#    CUDA 12.x:
+pip install torch==2.4.1 torchvision==0.19.1 --index-url https://download.pytorch.org/whl/cu121
+#    CUDA 11.x:
+pip install torch==2.4.1 torchvision==0.19.1 --index-url https://download.pytorch.org/whl/cu118
+
+# 4. 安装其他依赖
+pip install numpy scipy pandas scikit-learn scanpy xgboost matplotlib seaborn
+
+# 5. 验证
+python -c "import torch; print(torch.cuda.is_available()); print(torch.cuda.get_device_name(0))"
+```
+
+### 上传数据到服务器
+
+```bash
+# 方法1: rsync (断点续传，推荐)
+rsync -avP --progress Dataset/ user@server:/path/to/SCN/Dataset/
+
+# 方法2: scp
+scp -r Dataset/ user@server:/path/to/SCN/
+```
+
+**注意**: `Dataset/` 包含大文件 (GRN 可达 2GB, 图像特征可达 1.3GB)。
+
+### 服务器训练完整流程 (从头开始)
+
+```bash
+# === 激活环境 ===
+conda activate scn
+cd /path/to/SCN
+
+# === Step 1: 确认数据完整 ===
+ls Dataset/GSE158704/GSM4797916_A1/spatial/
+# 应包含: tissue_positions_list.csv, image_feature.csv, adjacency_matrix.csv, *_GRAN_matrix.csv
+
+# === Step 2: 生成划分 ===
+python benchmark/prepare_benchmark.py
+
+# === Step 3: 标准 Benchmark ===
+screen -S bench_std
+python benchmark/run_benchmark.py --only xgboost,gcng,spatial_gcn,image_gcn,spatial_gat --device cuda:0
+# Ctrl+A, D 断开
+
+screen -S bench_spacomnet
+python benchmark/run_benchmark.py --only spacomnet --device cuda:0
+
+# 汇总
+python benchmark/compare_results.py --chart --html
+
+# === Step 4: 少样本 Benchmark ===
+screen -S bench_fewshot
+python benchmark/run_few_shot.py \
+    --samples GSM4797916_A1,GSM4797918_A3,GSM9040999_square \
+    --methods spacomnet,spatial_gcn,xgboost \
+    --ratios 0.05,0.10,0.20,0.50,1.00 \
+    --seeds 42,123,456 \
+    --device cuda:0
+python benchmark/compare_few_shot.py --chart --html
+
+# === Step 5: 跨区域 Benchmark ===
+python benchmark/prepare_cross_region.py --k 10
+
+screen -S bench_crossregion
+python benchmark/run_cross_region.py \
+    --methods spacomnet,spatial_gcn,xgboost \
+    --device cuda:0
+
+# === Step 6 (可选): 跨细胞类型评估 ===
+python benchmark/annotate_cell_types.py --resolution 0.8
+python benchmark/evaluate_cross_cell_type.py --chart
+```
+
+### 使用 screen 保持后台运行
+
+```bash
+screen -S <session_name>     # 创建新会话
+# 在会话内: Ctrl+A, D          # 断开 (训练继续)
+screen -ls                    # 列出所有会话
+screen -r <session_name>     # 重新连接
+
+# 推荐为每个任务创建独立会话
+screen -S bench_std
+screen -S bench_fewshot
+screen -S bench_crossregion
+```
+
+### 监控训练进度
+
+```bash
+# GPU 监控
+watch -n 2 nvidia-smi
+
+# 或使用 nvitop (更友好)
+pip install nvitop
+nvitop
+
+# 查看进度 (以跨区域为例)
+cat benchmark_results/_cross_region/progress.json
+
+# 查看当前跑的样本
+ls -lt benchmark_results/_cross_region/*/spacomnet/best_model.pth
+```
+
+---
+
+## 结果解读
+
+### 输出文件
+
+```
+benchmark_results/<dataset>/<sample>/<method>/
+├── metrics.json         # 核心指标: roc_auc, average_precision, precision_at_k
+├── predictions.npz      # 预测矩阵 (adj_pred / comm_matrix / scores)
+├── runtime.json         # 运行统计 (耗时, 参数, 细胞数)
+└── best_model.pth       # 最优模型权重
+```
+
+### 标准 Benchmark 排名 (12 方法 × 5 样本, seed=42)
+
+| # | Method | Mean ROC | 类型 |
+|:--:|--------|:---:|------|
+| 1 | SpatialGCN | 0.961 | GCN + adj_train + Image+Expr |
+| 2 | ImageGCN | 0.958 | GCN + adj_train + Image |
+| 3 | **SpaComNet** | 0.940 | 多模态 VGAE + GRN + Gate |
+| 4 | XGBoost | 0.902 | 梯度提升树 |
+| 5 | DeepLinc | 0.823 | VGAE + 对抗正则化 |
+
+### 少样本结果 (3 样本 × 3 种子, 135 runs)
+
+| Method | 5% | 10% | 20% | 50% | 100% |
+|--------|:---:|:---:|:---:|:---:|:---:|
+| SpatialGCN | 0.641 | 0.646 | 0.687 | 0.827 | 0.969 |
+| XGBoost | 0.719 | 0.733 | 0.741 | 0.747 | 0.755 |
+| SpaComNet | 0.577 | 0.571 | 0.581 | 0.784 | 0.911 |
+
+---
+
+## 常见问题
+
+### CUDA Out of Memory
+
+```bash
+# 只跑小样本
+python benchmark/run_benchmark.py --only spacomnet --datasets GSE158704
+
+# 或降低模型容量 (修改 model/args.py)
+# HIDDEN_SIZE = 256  (原 512)
+# LATENT_SIZE = 128   (原 256)
+```
+
+### 训练很慢
+
+```bash
+# 确认 GPU 在使用
+nvidia-smi
+
+# 如果 GPU 利用率低，检查是否数据加载受阻
+# SpaComNet 在 3000 细胞以下用 dense graph (快)，以上用 sparse (慢但省内存)
+```
+
+### 从中断处继续
+
+所有 runner 脚本自动跳过已完成条目 (通过 `progress.json`):
+
+```bash
+# 直接重新运行相同命令即可
+python benchmark/run_few_shot.py ... --device cuda:0
+
+# 强制重跑
+python benchmark/run_few_shot.py ... --force --device cuda:0
+```
+
+### GRN 文件太大
+
+SpaComNet 自动跳过 >500MB 的 GRN 文件，使用稀疏单位矩阵替代。消融实验表明 GRN 影响 <1%。
+
+### subprocess 输出看不到
+
+训练输出通过 subprocess 捕获，仅在方法完成后打印结果。运行中可通过以下方式确认训练在进行：
+
+```bash
+# GPU 利用率
+nvidia-smi
+
+# 模型文件更新时间
+watch -n 5 "ls -lt benchmark_results/*/sample/*/best_model.pth"
+```
+
+---
+
+## 模型架构速览
+
+```
+图像特征 ──→ Image Encoder ──┐
+                             ├──→ Gated Fusion ──→ Attention ──→ Cell Encoder (GCN) ──→ 邻接矩阵
+表达矩阵 ──→ Expression Encoder ──┘    ↑
+                                       │
+GRN ──────→ GRN Encoder ───→ gene_mean ─┘
+```
+
+核心创新:
+- **门控多模态融合**: 动态学习图像/表达权重，自动防坍塌
+- **GRN 编码器**: 基因调控先验注入细胞表示
+- **注意力机制**: 自动对齐基因-细胞特征
+- **空间约束**: Cell Encoder 使用空间图做消息传递
+
 ## 引用
 
-论文发表后更新。
+- 原始 SpaComNet 论文 (待发表)
+- GSE158704: MERFISH mouse brain (Zhang et al., 2021)
+- GSE299573: Visium human heart

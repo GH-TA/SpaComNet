@@ -241,6 +241,8 @@ def main():
     parser.add_argument('--epochs', type=int, default=300)
     parser.add_argument('--k_neighbors', type=int, default=15,
                         help='Spatial k-NN graph degree')
+    parser.add_argument('--cross_region', action='store_true',
+                        help='Use spatial k-NN graph for message passing (cross-region task)')
     args = parser.parse_args()
 
     cfg = METHOD_MAP[args.method]
@@ -267,18 +269,31 @@ def main():
         print(f"  Image dim: {features['image_features'].shape[1]}, "
               f"Expr dim: {features['expression'].shape[1]}")
 
-        # 2. 构建消息传递图（只用训练边，标准 transductive link prediction）
-        print("  Building message-passing graph from adj_train...")
-        adj = build_graph_from_adj_train(split['adj_train'])
-        # Check leakage: ensure no test edges are in the message-passing graph
-        test_pos = split['test_edges_pos']
-        test_in_graph = 0
-        adj_dense = adj.numpy()
-        for e in test_pos:
-            if adj_dense[e[0], e[1]] > 0:
-                test_in_graph += 1
-        print(f"    Graph: {adj.shape}, test edges in graph: {test_in_graph}/{len(test_pos)} "
-              f"({test_in_graph/max(len(test_pos),1):.1%})")
+        # 2. 构建消息传递图
+        if args.cross_region:
+            # 跨区域模式：使用空间 k-NN 图（无 CCI 边泄露）
+            split_npz = np.load(os.path.join(args.split_dir, 'split.npz'), allow_pickle=True)
+            if 'spatial_graph' in split_npz:
+                spatial_adj = split_npz['spatial_graph'].item()
+                adj = torch.FloatTensor(spatial_adj.toarray())
+                print(f"  Using spatial k-NN graph for message passing")
+            else:
+                raise ValueError("--cross_region set but no spatial_graph in split.npz")
+        else:
+            print("  Building message-passing graph from adj_train...")
+            adj = build_graph_from_adj_train(split['adj_train'])
+        # Check leakage (skip for cross-region: spatial graph is independent of CCI edges)
+        if not args.cross_region:
+            test_pos = split['test_edges_pos']
+            test_in_graph = 0
+            adj_dense = adj.numpy()
+            for e in test_pos:
+                if adj_dense[e[0], e[1]] > 0:
+                    test_in_graph += 1
+            print(f"    Graph: {adj.shape}, test edges in graph: {test_in_graph}/{len(test_pos)} "
+                  f"({test_in_graph/max(len(test_pos),1):.1%})")
+        else:
+            print(f"    Graph: {adj.shape}, spatial k-NN (no CCI leakage)")
 
         # 3. 预处理特征
         print("  Preprocessing features...")

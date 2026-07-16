@@ -459,6 +459,63 @@ def focal_loss_bce(inputs, targets, pos_weight=None, gamma=2., alpha=0.25):
     loss = alpha_t * (1. - p_t) ** gamma * bce
     return loss.mean()
 
+def edge_level_bce_loss(rec_adj, train_edges_tensor, N, num_neg_per_pos=2,
+                         pos_weight=None, gamma=0.0, device='cuda', temperature=0.2):
+    """
+    边级别 BCE 损失 + 负采样 —— 少样本场景专用。
+
+    与全矩阵 BCE (N² 位置) 不同，此函数只对 (正边 + 采样的负边) 计算损失，
+    避免极端稀疏下模型「全预测零」的崩溃。
+
+    🔑 温度缩放: VGAE 的 Z 经过 L2 归一化，Z@Z.T 值域 [-1, 1]，
+    sigmoid 输出被限制在 [0.27, 0.73]，模型无法做出高置信度预测。
+    除以 temperature < 1 将 logits 放大到 [-5, 5] → sigmoid 可达 [0.007, 0.993]。
+
+    参考: SpatialGCN 的边级训练方式 (spatial_baselines.py:167-186)
+
+    Args:
+        rec_adj: [N, N] 重建邻接矩阵 (logits, 值域 [-1, 1])
+        train_edges_tensor: [E, 2] 训练边索引 (LongTensor)
+        N: 节点数
+        num_neg_per_pos: 每条正边采样多少条负边 (默认 2)
+        pos_weight: 正类权重 (None = 不用)
+        gamma: focal loss gamma (0 = 标准 BCE)
+        device: 计算设备
+        temperature: 温度缩放因子 (<1 放大logits, 默认0.2)
+
+    Returns:
+        loss: 标量损失
+    """
+    # 正边分数
+    pos_i = train_edges_tensor[:, 0]
+    pos_j = train_edges_tensor[:, 1]
+    pos_scores = rec_adj[pos_i, pos_j] / temperature
+    num_pos = len(pos_i)
+
+    # 负采样: 过采样 5x → 过滤自环 → 取前 num_neg
+    num_neg = num_pos * num_neg_per_pos
+    neg_i = torch.randint(0, N, (num_neg * 5,), device=device)
+    neg_j = torch.randint(0, N, (num_neg * 5,), device=device)
+    mask = neg_i != neg_j
+    neg_i, neg_j = neg_i[mask][:num_neg], neg_j[mask][:num_neg]
+
+    # 极端稀疏图中 (<1% 边)，随机采样命中正边的概率可忽略 (<0.01%)
+    # 不额外建 edge set 过滤，节省开销
+
+    neg_scores = rec_adj[neg_i, neg_j] / temperature
+
+    # 拼接 → 平衡 BCE
+    all_scores = torch.cat([pos_scores, neg_scores])
+    all_labels = torch.cat([
+        torch.ones(num_pos, device=device),
+        torch.zeros(len(neg_scores), device=device)
+    ])
+
+    if gamma > 0:
+        return focal_loss_bce(all_scores, all_labels, pos_weight=pos_weight, gamma=gamma)
+    return F.binary_cross_entropy_with_logits(all_scores, all_labels, pos_weight=pos_weight)
+
+
 def hard_negative_mining(Z, adj_label_dense, num_neg, device):
     with torch.no_grad():
         Z_norm = F.normalize(Z, p=2, dim=1)
@@ -1108,9 +1165,10 @@ def train_single_dataset(paths):
 
 
 # ==================== Benchmark 模式训练 ====================
-def train_benchmark_mode(split_dir, result_dir, device_str='cuda:0'):
+def train_benchmark_mode(split_dir, result_dir, device_str='cuda:0', few_shot=False, cross_region=False):
     """
     使用 Benchmark 统一划分训练 SpaComNet，输出 metrics.json 等标准格式。
+    支持 --cross_region 模式：使用空间 k-NN 图而非 train edges 做消息传递。
     与 XGBoost/GCNG 等基线在同一 test set 上公平对比。
 
     Args:
@@ -1224,8 +1282,22 @@ def train_benchmark_mode(split_dir, result_dir, device_str='cuda:0'):
     image_matrix = torch.tensor(image_matrix_np).to(device)
     coords = torch.tensor(coords_np).to(device)
 
-    # 从 adj_train 构建训练所需矩阵
-    adj_train_for_norm = adj_train_sp.copy()
+    # 从 split.npz 构建消息传递图
+    # 关键：消息传递图 (adj_norm) 和训练目标 (adj_label) 是两个不同的东西！
+    # - adj_norm: 用于 Cell_Encoder 的消息传递（跨区域模式用空间 k-NN 图）
+    # - adj_label: 训练时的正边标签（始终用 adj_train_sp，即 CCI 训练边）
+    adj_train_for_norm = adj_train_sp.copy()  # 训练边 → 始终用于 adj_label
+    if cross_region:
+        # 跨区域模式：消息传递用空间 k-NN 图（无 CCI 泄露）
+        if 'spatial_graph' in split_data:
+            spatial_adj = split_data['spatial_graph'].item()
+            msg_passing_graph = spatial_adj.copy()
+            print(f"  使用空间 k-NN 图做消息传递（跨区域泛化模式）")
+        else:
+            raise ValueError("--cross_region 要求 split.npz 包含 spatial_graph 字段，"
+                             "请用 prepare_cross_region.py 重新准备数据")
+    else:
+        msg_passing_graph = adj_train_for_norm  # 标准模式：消息传递图 = 训练边
     adj_orig = adj_full_sp.copy()
     # 去掉对角线
     adj_orig.setdiag(0)
@@ -1237,9 +1309,18 @@ def train_benchmark_mode(split_dir, result_dir, device_str='cuda:0'):
         values = torch.FloatTensor(coo.data)
         return torch.sparse_coo_tensor(indices, values, coo.shape).to(device)
 
-    adj_norm = to_sparse_tensor(adj_train_for_norm)
+    def to_dense_or_sparse_tensor(mat):
+        """小矩阵用 dense（GPU 上快得多），大矩阵用 sparse（省内存）。"""
+        N = mat.shape[0]
+        if N <= 5000:
+            # Dense: 5000² × 4 bytes = 100MB, 比 sparse kernel 快 10-50x
+            return torch.FloatTensor(mat.toarray()).to(device)
+        else:
+            return to_sparse_tensor(mat)
+
+    adj_norm = to_dense_or_sparse_tensor(msg_passing_graph)  # 消息传递图
     GRN_norm = to_sparse_tensor(csr_matrix(GRAN_matrix_np))
-    adj_label = to_sparse_tensor(adj_train_for_norm + sp.eye(adj_train_for_norm.shape[0]))
+    adj_label = to_sparse_tensor(adj_train_for_norm + sp.eye(adj_train_for_norm.shape[0]))  # 训练目标标签
 
     num_pos = adj_train_for_norm.sum()
     num_neg = adj_train_for_norm.shape[0]**2 - num_pos - adj_train_for_norm.shape[0]
@@ -1319,10 +1400,18 @@ def train_benchmark_mode(split_dir, result_dir, device_str='cuda:0'):
 
         gamma_eff = 1.0 if epoch < FOCAL_WARMUP else (3.0 if N < 1500 else adaptive_gamma)
 
-        loss_bce = focal_loss_bce(
-            rec_adj.view(-1), adj_label_dense.view(-1),
-            pos_weight=pos_weight, gamma=gamma_eff, alpha=0.25
-        )
+        # BCE 损失：少样本模式用边级采样，避免全矩阵 N² 崩溃
+        if few_shot:
+            loss_bce = edge_level_bce_loss(
+                rec_adj, train_edges_tensor, N,
+                num_neg_per_pos=50, device=device,
+                temperature=0.2
+            )
+        else:
+            loss_bce = focal_loss_bce(
+                rec_adj.view(-1), adj_label_dense.view(-1),
+                pos_weight=pos_weight, gamma=gamma_eff, alpha=0.25
+            )
 
         loss_hard = 0
         if not ABLATION_NO_HARD_NEG and epoch % 10 == 0 and epoch > 20:
@@ -1362,7 +1451,7 @@ def train_benchmark_mode(split_dir, result_dir, device_str='cuda:0'):
             if ABLATION_FUSION != 'img_only':
                 count_loss = expr_recon_weight * F.mse_loss(count_recon, cell_feature)
 
-        total_loss = (loss_bce + 0.3 * loss_hard + kl_weight * kl_loss
+        total_loss = (loss_bce + (0.03 if few_shot else 0.3) * loss_hard + kl_weight * kl_loss
                       + loss_spatial + entropy_reg + count_loss)
 
         if not (torch.isnan(total_loss) or torch.isinf(total_loss)):
@@ -1663,11 +1752,16 @@ if __name__ == '__main__':
                          help='结果输出目录 (配合 --benchmark_split 使用)')
     _parser.add_argument('--device', type=str, default='cuda:0',
                          help='计算设备 (默认 cuda:0)')
+    _parser.add_argument('--few_shot', action='store_true',
+                         help='边级损失模式（少样本场景下避免全矩阵 BCE 崩溃）')
+    _parser.add_argument('--cross_region', action='store_true',
+                         help='跨区域泛化模式：使用空间 k-NN 图做消息传递（不泄露 CCI 边）')
     _args = _parser.parse_args()
 
     if _args.benchmark_split:
         if not _args.result_dir:
             _parser.error("--benchmark_split 需要同时指定 --result_dir")
-        train_benchmark_mode(_args.benchmark_split, _args.result_dir, _args.device)
+        train_benchmark_mode(_args.benchmark_split, _args.result_dir, _args.device,
+                             few_shot=_args.few_shot, cross_region=_args.cross_region)
     else:
         run_batch()

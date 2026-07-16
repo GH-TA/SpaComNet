@@ -99,6 +99,8 @@ def main():
     parser.add_argument('--result_dir', type=str, required=True)
     parser.add_argument('--device', type=str, default='cuda:0')
     parser.add_argument('--seed', type=int, default=42)
+    parser.add_argument('--cross_region', action='store_true',
+                        help='Cross-region mode (ignored by XGBoost — no graph used)')
     args = parser.parse_args()
 
     print(f"XGBoost Baseline")

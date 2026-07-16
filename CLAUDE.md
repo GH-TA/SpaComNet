@@ -1,42 +1,89 @@
 # CLAUDE.md — SpaComNet 项目说明书
 
-> 最后更新: 2026-07-15 晚间 | 给下一个 Claude 会话的上下文
+> 最后更新: 2026-07-16 深夜 | 给下一个 Claude 会话的上下文
 
 ---
 
 ## ⚠️ 新会话继续点
 
-**当前状态**: 12 方法完整 Benchmark + DeepLinc已集成 + 任务三（少样本）A1初步完成
+**当前状态**: 三个 CCI 任务中两个完成 + 一个设计完毕待重跑。切换到服务器训练。
 
-**🔴 紧急待决策 — 少样本结果出乎意料**:
-| Method | 100% edges | 20% edges | Δ | 训练方式 |
-|--------|:---:|:---:|:--:|------|
-| XGBoost | 0.945 | 0.925 | **-2%** | 边级采样 ← 最稳健 |
-| SpatialGCN | 0.982 | 0.804 | **-18%** | 边级采样 |
-| SpaComNet | 0.931 | **0.508** | **-42%** | 全矩阵重建 ← 崩溃 |
+### 🔴 继续点: 在服务器上跑跨区域泛化 benchmark
 
-**SpaComNet 崩溃原因**: VGAE 训练用全邻接矩阵 BCE (N² 位置)，20% 边时 99.98% 为零，模型学到「全预测零」。
+训练因两个严重 bug 中断（详见代码修改记录），修复后需在服务器上重跑：
 
-**🔴 需要决策** (开新对话第一件事):
-- [ ] 选项 A: 接受此结果，SpaComNet 不适合少样本——转做任务一（跨区域泛化）
-- [ ] 选项 B: 给 train_v4.py 加 `--few_shot` 边级损失模式 (~20行)，让 SpaComNet 在少样本下也用边级采样
+```bash
+# 1. 准备跨区域数据划分（一次性）
+python benchmark/prepare_cross_region.py --k 10
 
-**已完成**:
-- ✅ `benchmark/run_few_shot.py` — 少样本编排器 (已测试，SpatialGCN+XGBoost 正常工作)
-- ✅ `benchmark/compare_few_shot.py` — 汇总图表脚本
-- ✅ SpaComNet 路径兼容已修复 (shadow spatial 目录)
-- ⚠️ SpaComNet 全矩阵训练在少样本崩溃 — 待修复
+# 2. 跑跨区域 benchmark（3方法 × 5样本 = 15 runs）
+python benchmark/run_cross_region.py \
+    --methods spacomnet,spatial_gcn,xgboost \
+    --device cuda:0
 
-**四个新任务优先级**:
-1. ⭐ 任务三 (少样本) — A1 初步完成，SpaComNet 需要修复
-2. ⭐⭐ **任务一 (跨区域泛化)** — 如果选项A，这是下一个突破口
-3. ⭐⭐ 任务二 (跨细胞类型)
-4. ⭐⭐⭐ 任务四 (方向预测)
+# 3. 生成图表
+python benchmark/compare_cross_region.py --chart --html
+```
+
+### 三任务完成状态
+
+| 任务 | 状态 | 关键结果 |
+|------|:--:|------|
+| 任务三 (少样本) | ✅ 135/135 | XGBoost ≤20%最强; SpaComNet 方差最低 |
+| 任务二 (跨细胞类型) | ✅ 评估完成 | 所有方法 Delta≈0 (79-90%边本就是跨类型) |
+| 任务一 (跨区域) | 🔧 Bug已修复 | 待重跑 (A3初测: SGCN 0.801, XGBoost 0.484) |
+
+### 少样本最终结果 (135/135, 3样本×3种子)
+
+| Method | 5% | 10% | 20% | 50% | 100% |
+|--------|:---:|:---:|:---:|:---:|:---:|
+| SpatialGCN | 0.641 | 0.646 | 0.687 | 0.827 | **0.969** |
+| XGBoost | **0.719** | **0.733** | **0.741** | 0.747 | 0.755 |
+| SpaComNet | 0.577 | 0.571 | 0.581 | 0.784 | 0.911 |
+
+图表: `benchmark_reports/few_shot_curve.png` + `few_shot_report.html`
 
 **环境**:
-- PowerShell: `$PY` 已通过 profile 自动设置
-- 项目: `F:/SCN`, Conda `scn`, RTX 5060 Ti (16GB)
+- 本地: `F:/SCN`, Conda `scn`, RTX 5060 Ti (16GB), Windows 11
+- 服务器: 见 README.md 服务器部署章节
 - 分支: `benchmark-integration`
+
+---
+
+## ⚙️ 代码修改记录 (2026-07-16)
+
+### 新增文件
+- `benchmark/annotate_cell_types.py` — Leiden 聚类细胞类型标注
+- `benchmark/evaluate_cross_cell_type.py` — 跨细胞类型评估脚本
+- `benchmark/prepare_cross_region.py` — 跨区域数据划分
+- `benchmark/run_cross_region.py` — 跨区域 benchmark 编排器
+
+### `train_v4.py` — 跨区域支持 + Bug 修复
+- `--cross_region` flag (L1734): argparse
+- `train_benchmark_mode(cross_region=False)`: 参数传递
+- **Bug 1 修复 (L1285-1308)**: `adj_norm`（消息传递）与 `adj_label`（训练目标）解耦。跨区域模式下 `adj_norm` 用空间 k-NN 图，`adj_label` 始终用 CCI 训练边。
+- **Bug 2 修复 (L1302-1311)**: `to_dense_or_sparse_tensor()` — N≤5000 时用 dense tensor（100MB），比 sparse COO 快 50x（74s→1.2s/epoch）
+
+### `benchmark/baselines/spatial_baselines.py` — 跨区域支持
+- `--cross_region` flag: 加载 `spatial_graph` 作为消息传递图，自动转 dense
+
+### `benchmark/baselines/xgboost_baseline.py`
+- `--cross_region` flag (no-op, XGBoost 无图结构)
+
+---
+
+## ⚙️ 代码修改记录 (2026-07-15)
+
+### `train_v4.py` — 少样本修复
+- `edge_level_bce_loss()` (L462): 边级 BCE + 温度缩放 + 负采样
+- `--few_shot` flag (L1733): argparse
+- `train_benchmark_mode(few_shot=False)`: 参数传递
+- 训练循环 BCE (L1382): `if few_shot: edge_level else: full_matrix`
+- Hard neg 权重 (L1437): `0.03 if few_shot else 0.3`
+
+### `benchmark/run_few_shot.py` — 编排器
+- `run_method(ratio=...)`: 接受 ratio 参数
+- SpaComNet 调用: `ratio < 0.5` 时加 `--few_shot`，否则默认全矩阵 BCE
 
 ---
 
