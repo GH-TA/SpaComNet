@@ -16,6 +16,8 @@ import json
 import subprocess
 import argparse
 import time
+import numpy as np
+import pandas as pd
 from collections import defaultdict
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -132,6 +134,8 @@ def main():
                         help='逗号分隔的样本名 (如 A1,A4,Visium)，默认全部')
     parser.add_argument('--device', type=str, default='cuda:0')
     parser.add_argument('--dry-run', action='store_true', help='只打印计划，不执行')
+    parser.add_argument('--summarize-only', action='store_true',
+                        help='跳过训练，只从已有结果重新汇总')
     args = parser.parse_args()
 
     seeds = [int(s.strip()) for s in args.seeds.split(',')]
@@ -160,6 +164,31 @@ def main():
         print("\n[--dry-run] 仅打印，不执行。")
         return
 
+    # --- summarize-only: 跳过训练，直接从已有结果汇总 ---
+    if args.summarize_only:
+        print("\n📋 从已有结果重新汇总...")
+        all_runs = defaultdict(list)
+        for split_dir, result_dir, label, seed in tasks:
+            metrics_path = os.path.join(result_dir, 'metrics.json')
+            if os.path.exists(metrics_path):
+                with open(metrics_path, 'r') as f:
+                    metrics = json.load(f)
+                all_runs[label].append({
+                    'seed': seed,
+                    'success': True,
+                    'metrics': metrics,
+                })
+                print(f"  ✅ {label}  seed={seed}")
+            else:
+                print(f"  ❌ {label}  seed={seed} — 缺少 metrics.json: {result_dir}")
+                all_runs[label].append({
+                    'seed': seed,
+                    'success': False,
+                    'metrics': {'_error': 'metrics.json not found'},
+                })
+        summarize(all_runs)
+        return
+
     input(f"\n按 Enter 开始执行 {len(tasks)} 个任务...")
 
     # 按样本分组运行
@@ -175,8 +204,6 @@ def main():
         })
 
     # 汇总
-    import numpy as np
-    import pandas as pd
     summarize(all_runs)
 
 
