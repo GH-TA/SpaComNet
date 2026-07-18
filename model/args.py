@@ -14,7 +14,10 @@ ROOT = os.path.dirname(SCRIPT_DIR) if os.path.basename(SCRIPT_DIR) == 'model' el
 # 单路径: data_root = "Dataset/GSE158704/GSM4797916_A1"
 # 多路径: data_root = ["Dataset/GSE158704", "Dataset/GSE225475"]
 # HD数据: data_root = ["Dataset/GSE299573_dense/GSM9040999_square"]
-data_root = ['Dataset/GSE175540', 'Dataset/GSE225475', 'Dataset/GSE299573']
+# data_root = ['Dataset/GSE175540', 'Dataset/GSE225475', 'Dataset/GSE299573']
+
+data_root = ['Dataset\GSE158704\GSM4797916_A1']
+processed_data_dir = "Dataset"
 
 # ==================== 消融实验列表（ablation_runner.py 遍历此列表）====================
 # 修改这里控制批量跑哪些消融，ablation_runner.py 会自动读取
@@ -37,6 +40,10 @@ ABLATION_LIST = [
     # 'no_anneal',  # 无退火
 ]
 
+# ==================== 平台/数据格式 ====================
+# "10X" (Visium) | "MERFISH" | "HDST"
+platform = "10X"
+
 # ==================== GPU 配置 ====================
 gpu_id = 0
 
@@ -54,7 +61,7 @@ fusion_mode = 'gated'
 # ==================== 训练超参数 ====================
 expr_prior = 0.65
 learning_rate = 0.0001
-num_epoch = 800
+num_epoch = 300
 weight_decay = 1e-5
 
 # 各组件学习率倍数

@@ -101,6 +101,8 @@ def main():
     parser.add_argument('--seed', type=int, default=42)
     parser.add_argument('--cross_region', action='store_true',
                         help='Cross-region mode (ignored by XGBoost — no graph used)')
+    parser.add_argument('--directed', action='store_true',
+                        help='Directed CCI mode (no-op for XGBoost — uses edges as-is)')
     args = parser.parse_args()
 
     print(f"XGBoost Baseline")

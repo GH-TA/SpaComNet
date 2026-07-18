@@ -48,7 +48,7 @@ METHOD_SCRIPT = {
     'cellchat': 'benchmark/external/cellchat_wrapper.py',
     'deepcci': 'benchmark/external/deepcci_wrapper.py',
     'deeplinc': 'benchmark/external/deeplinc_wrapper.py',
-    'spacomnet': 'train_v4.py',
+    'spacomnet': 'train.py',
 }
 
 PYTHON_EXE = os.path.join(os.path.dirname(sys.executable), 'python.exe')

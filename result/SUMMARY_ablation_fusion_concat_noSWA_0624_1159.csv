@@ -1,7 +1,0 @@
-﻿dataset,ablation_tag,status,test_roc,test_ap,best_val_roc,n_cells,n_genes,img_dim,hidden,latent,dropout,fusion_mode,lower_bound,anneal,capacity,imbalance_ratio,adaptive_gamma,reset_count,swa_used,start_time,end_time,elapsed_formatted,elapsed_seconds,parent_path
-GSM7049132_NS1,ablation_fusion_concat_noSWA,成功,0.8883,0.8467,0.8757,1340,33538,100352,1024,512,0.5,concat,0.3,3stage,auto,294.4,4.0,3,False,2026-06-24 10:04:22,2026-06-24 10:24:22,0h20m0s,1200,Dataset/GSE225475
-GSM7049133_NS2,ablation_fusion_concat_noSWA,成功,0.8933,0.8579,0.9187,904,33538,100352,1024,512,0.5,concat,0.3,3stage,auto,195.4,3.0,4,False,2026-06-24 10:24:24,2026-06-24 10:44:13,0h19m49s,1189,Dataset/GSE225475
-GSM7049134_PP1,ablation_fusion_concat_noSWA,成功,0.9074,0.8603,0.9232,1352,33538,100352,1024,512,0.5,concat,0.3,3stage,auto,292.8,4.0,4,False,2026-06-24 10:44:15,2026-06-24 11:06:59,0h22m44s,1364,Dataset/GSE225475
-GSM7049135_PP2,ablation_fusion_concat_noSWA,成功,0.8793,0.8308,0.8605,1393,33538,100352,1024,512,0.5,concat,0.3,3stage,auto,301.8,4.0,6,False,2026-06-24 11:07:01,2026-06-24 11:27:31,0h20m29s,1229,Dataset/GSE225475
-GSM7049136_PP3,ablation_fusion_concat_noSWA,成功,0.9147,0.8699,0.9422,1463,33538,100352,1024,512,0.5,concat,0.3,3stage,auto,306.4,4.0,3,False,2026-06-24 11:27:33,2026-06-24 11:50:03,0h22m29s,1349,Dataset/GSE225475
-GSM7049137_PP4,ablation_fusion_concat_noSWA,成功,0.8359,0.7893,0.8736,1118,17943,100352,1024,512,0.5,concat,0.3,3stage,auto,238.4,4.0,6,False,2026-06-24 11:50:05,2026-06-24 11:59:29,0h9m23s,563,Dataset/GSE225475

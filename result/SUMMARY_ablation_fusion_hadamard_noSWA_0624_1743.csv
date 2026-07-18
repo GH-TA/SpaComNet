@@ -1,7 +1,0 @@
-﻿dataset,ablation_tag,status,test_roc,test_ap,best_val_roc,n_cells,n_genes,img_dim,hidden,latent,dropout,fusion_mode,lower_bound,anneal,capacity,imbalance_ratio,adaptive_gamma,reset_count,swa_used,start_time,end_time,elapsed_formatted,elapsed_seconds,parent_path
-GSM7049132_NS1,ablation_fusion_hadamard_noSWA,成功,0.8981,0.8494,0.8841,1340,33538,100352,1024,512,0.5,hadamard,0.3,3stage,auto,294.4,4.0,3,False,2026-06-24 15:51:18,2026-06-24 16:10:43,0h19m24s,1164,Dataset/GSE225475
-GSM7049133_NS2,ablation_fusion_hadamard_noSWA,成功,0.8973,0.8578,0.9061,904,33538,100352,1024,512,0.5,hadamard,0.3,3stage,auto,195.4,3.0,5,False,2026-06-24 16:10:45,2026-06-24 16:29:33,0h18m47s,1127,Dataset/GSE225475
-GSM7049134_PP1,ablation_fusion_hadamard_noSWA,成功,0.9262,0.8907,0.9255,1352,33538,100352,1024,512,0.5,hadamard,0.3,3stage,auto,292.8,4.0,3,False,2026-06-24 16:29:34,2026-06-24 16:51:39,0h22m4s,1324,Dataset/GSE225475
-GSM7049135_PP2,ablation_fusion_hadamard_noSWA,成功,0.887,0.838,0.8677,1393,33538,100352,1024,512,0.5,hadamard,0.3,3stage,auto,301.8,4.0,8,False,2026-06-24 16:51:41,2026-06-24 17:13:22,0h21m41s,1301,Dataset/GSE225475
-GSM7049136_PP3,ablation_fusion_hadamard_noSWA,成功,0.8498,0.7909,0.8878,1463,33538,100352,1024,512,0.5,hadamard,0.3,3stage,auto,306.4,4.0,2,False,2026-06-24 17:13:24,2026-06-24 17:33:47,0h20m22s,1222,Dataset/GSE225475
-GSM7049137_PP4,ablation_fusion_hadamard_noSWA,成功,0.891,0.8457,0.8859,1118,17943,100352,1024,512,0.5,hadamard,0.3,3stage,auto,238.4,4.0,6,False,2026-06-24 17:33:49,2026-06-24 17:43:40,0h9m50s,590,Dataset/GSE225475

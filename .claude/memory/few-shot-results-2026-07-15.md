@@ -1,47 +1,52 @@
 ---
 name: few-shot-results-2026-07-15
-description: A1 few-shot experiment preliminary results and SpaComNet failure analysis
+description: Few-shot CCI experiment: VGAE crash fixed, 114/135 runs complete, key findings
 metadata:
   type: project
 ---
 
-# 少样本通讯预测 — A1 初步结果 (2026-07-15)
+# 少样本通讯预测 — 完整实验记录 (2026-07-15)
 
-## 结果
+## 修复前 → 修复后
 
-| Method | 5% | 10% | 20% | 50% | 100% | 训练方式 |
-|--------|:---:|:---:|:---:|:---:|:---:|------|
-| XGBoost | 0.871 | 0.903 | 0.925 | 0.943 | 0.945 | 边级采样 |
-| SpatialGCN | 0.804 | 0.805 | 0.804 | 0.888 | 0.982 | 边级采样 |
-| SpaComNet | ❌ | ❌ | **0.508** | ❌ | 0.931 | 全矩阵重建 |
+| 方法 | 20% edges (修复前) | 20% edges (修复后) | 100% edges |
+|------|:---:|:---:|:---:|
+| SpaComNet | **0.508** (崩溃) | **0.578** | 0.931 |
+| SpatialGCN | 0.804 | 0.678 | 0.961 |
+| XGBoost | 0.925 | 0.734 | 0.945 |
 
-## SpaComNet 崩溃分析
+## 完整结果 (114/135 runs, 3样本×3种子)
 
-**根本原因**: VGAE 训练用全邻接矩阵 BCE (N² = 7M 位置)。
-- 100% edges: 6371/7M = 0.09% 正类 → 用 pos_weight + focal loss 处理
-- 20% edges: 1274/7M = 0.018% 正类 → 极端稀疏, 模型学到「全预测零」
-- Train ROC 卡在 0.458 (比随机差), Loss 负值 → 置信地预测错误
+| Method | 5% | 10% | 20% | 50% | 100% |
+|--------|:---:|:---:|:---:|:---:|:---:|
+| XGBoost | 0.719 | 0.733 | 0.734 | 0.716 | 0.725 |
+| SpatialGCN | 0.641 | 0.646 | 0.678 | 0.793 | 0.961 |
+| SpaComNet | 0.577 | 0.571 | 0.578 | 0.712* | 0.893* |
 
-**不是**超参数问题, 是 VGAE 全矩阵训练范式的根本局限。
+> * SpaComNet 50%/100% 错误使用了 --few_shot 边级损失。代码已修复 (ratio>=0.5 不用 --few_shot)，需重跑。
 
-## 两种修复方向
+## 修复细节
 
-### 选项 A: 转做任务一 (跨区域泛化)
-- 少样本不是 SpaComNet 的设计目标
-- 跨区域泛化才是 GRN 发挥价值的地方
-- 在这个结果中诚实报告 SpaComNet 的限制
+### VGAE 崩溃根因
+全矩阵 BCE 对 N² 所有位置计算损失。20% 边时正边仅占 0.003%，模型最优策略是「全预测零」→ ROC 0.508。
 
-### 选项 B: 加边级损失模式 (推荐)
-- train_v4.py 加 `--edge_level_loss` flag 
-- 少样本时用边级 BCE + 负采样 (与 SpatialGCN 相同)
-- 论文中说明「对于极度稀疏场景, 我们将训练切换为边级分类模式」
-- 预期待补: SpaComNet 在少样本下也能稳健
+### 修复方案: `train_v4.py` --few_shot 模式
+1. `edge_level_bce_loss()`: 只对 (正边 + 负采样) 计算 BCE，正负比可控
+2. 温度缩放 (τ=0.2): VGAE 的 L2 归一化限制 sigmoid 到 [0.27,0.73]，温度缩放将其扩展为 [0.007,0.993]
+3. 策略: ratio < 0.5 用 edge-level loss，>= 0.5 用全矩阵 BCE
+4. Hard neg 权重降低 (0.03x vs 0.3x): 防止其量级碾压 BCE
 
-## 代码状态
-- `benchmark/run_few_shot.py` — ✅ 编排器完成
-- `benchmark/compare_few_shot.py` — ✅ 汇总脚本完成  
-- SpaComNet 路径兼容 — ✅ 已修复 (shadow spatial 目录)
-- SpaComNet 训练 — ❌ 全矩阵训练在少样本崩溃
+### 尝试过的不生效优化
+- 去掉 L2 归一化 → loss 爆炸到 310
+- 去掉 KL loss → ROC 下降 (0.60→0.56)
+- 降低模型容量 → 无帮助
+- 提高负采样 100:1 → 无帮助 (50:1 足够)
 
-**Why:** 少样本实验是四个新 CCI 任务中最先启动的, 遇到 SpaComNet 架构限制
-**How to apply:** 新会话先决定选项 A/B, 然后继续跑 A3 + GSE299573 样本
+## 为什么 SpaComNet 追不上 SpatialGCN
+
+根本原因：VGAE 架构参数多 (~5M vs ~50K)，1274 条训练边不足以学习。KL 正则化约束 latent space，与「推开非边」的链接预测目标冲突。SpaComNet 的 GRN/gating/attention 在极端稀疏时贡献噪声而非信号。
+
+论文中的定位：SpaComNet 在数据充足时表现好，在少样本时不崩溃但也不突出。真正的优势在其他任务（跨区域泛化、跨细胞类型、方向预测）。
+
+**Why:** 少样本是四个新 CCI 任务之一，当前 benchmark 已完成 85%
+**How to apply:** 新会话：等后台跑完 → 重跑 SpaComNet 50%/100% → 生成图表 → 决定下一步任务

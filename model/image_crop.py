@@ -201,17 +201,31 @@ def compute_10X_image_similarity(image_path,save_path,coord_path,scale_path,n_co
 
     """
     if coord_path.endswith('.tsv'):
-        coord = pd.read_csv(coord_path, sep="\t",names=['cell_name','in_tissue','iamge_x','image_y','coord_x','coord_y'])
-        coord.columns = ["barcode","in_tissue", "row", "col", "imagerow", "imagecol"]
-        coord = coord.loc[:, ~coord.columns.str.contains("Unname")]
-        coord = coord[coord['in_tissue'] == 1]
+        coord = pd.read_csv(coord_path, sep="\t")
     elif coord_path.endswith('.csv'):
-        coord = pd.read_csv(coord_path, sep=",",names=['cell_name','in_tissue','iamge_x','image_y','coord_x','coord_y'])
-        coord.columns = ["barcode", "in_tissue", "row", "col", "imagerow", "imagecol"]
-        coord = coord.loc[:, ~coord.columns.str.contains("Unname")]
-        coord = coord[coord['in_tissue'] == 1]
+        coord = pd.read_csv(coord_path, sep=",")
     else:
         raise ValueError("Unsupported file format. Only .tsv and .csv files are supported.")
+    # 标准化列名：处理有无表头、不同命名的情况
+    coord.columns = [c.lower().strip() for c in coord.columns]
+    col_map = {}
+    for c in coord.columns:
+        if c in ('barcode', 'cell_name'):
+            col_map[c] = 'barcode'
+        elif c in ('in_tissue',):
+            col_map[c] = 'in_tissue'
+        elif c in ('array_row',):
+            col_map[c] = 'row'
+        elif c in ('array_col',):
+            col_map[c] = 'col'
+        elif c in ('pxl_row_in_fullres', 'px_row_in_fullres', 'imagerow'):
+            col_map[c] = 'imagerow'
+        elif c in ('pxl_col_in_fullres', 'px_col_in_fullres', 'imagecol'):
+            col_map[c] = 'imagecol'
+    coord.rename(columns=col_map, inplace=True)
+    # 过滤 in_tissue=1
+    if 'in_tissue' in coord.columns:
+        coord = coord[coord['in_tissue'] == 1]
     scale_file = read_json(scale_path)
     if "hires" in image_path:
         scale = scale_file["tissue_hires_scalef"]

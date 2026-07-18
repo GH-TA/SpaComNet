@@ -7,7 +7,7 @@ SpaComNet 靠 GRN 先验保持稳健。
 
 设计要点:
 - 临时 split 放在 benchmark_splits/<dataset>/<sample>_few_<ratio>_seed<seed>/
-  确保 train_v4.py 的 relpath → Dataset 路径推断正确
+  确保 train.py 的 relpath → Dataset 路径推断正确
 - 创建空 spatial/ 影子目录供 SpaComNet 的路径检查通过
 
 用法:
@@ -47,7 +47,7 @@ METHOD_SCRIPT = {
     'image_gcn': 'benchmark/baselines/image_gcn_baseline.py',
     'spatial_gcn': 'benchmark/baselines/spatial_gcn_baseline.py',
     'spatial_gat': 'benchmark/baselines/spatial_gat_baseline.py',
-    'spacomnet': 'train_v4.py',
+    'spacomnet': 'train.py',
 }
 
 PYTHON_EXE = os.path.join(os.path.dirname(sys.executable), 'python.exe')
@@ -113,7 +113,7 @@ def prepare_few_shot_split(split_dir, output_dir, ratio, seed):
 def create_shadow_spatial(split_dir, ratio, seed):
     """创建 Dataset 影子目录，让 SpaComNet 的路径检查通过。
 
-    train_v4.py 做: relpath(split_dir, benchmark_splits) → 拼到 Dataset/
+    train.py 做: relpath(split_dir, benchmark_splits) → 拼到 Dataset/
     例如: benchmark_splits/GSE158704/A1_few_20pct_seed42
       → Dataset/GSE158704/A1_few_20pct_seed42/spatial/
 

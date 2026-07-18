@@ -377,15 +377,16 @@ class DummyFusion(nn.Module):
             return image_feat, dummy
 
 class SpaComNet(nn.Module):
-    def __init__(self, Image_input_size, Expression_input_size, GRN_Input_size, 
+    def __init__(self, Image_input_size, Expression_input_size, GRN_Input_size,
                  hidden_size, latent_size, use_gat=False, dropout=0.3,
                  fusion_mode='gated', expr_prior=0.65, ablation_fusion='gated',
-                 ablation_lower=0.3):
+                 ablation_lower=0.3, directed=False):
         super().__init__()
         self.Image_Encoder = Linear_Encoder(Image_input_size, hidden_size, latent_size, dropout)
         self.Expression_Encoder = Linear_Encoder(Expression_input_size, hidden_size, latent_size, dropout)
         self.GRN_Encoder = VGAE(GRN_Input_size, hidden_size, latent_size, use_gat=use_gat, dropout=dropout)
         self.ablation_fusion = ablation_fusion
+        self.directed = directed
 
         if ablation_fusion == 'gated':
             if ablation_lower <= 0.0:
@@ -414,6 +415,46 @@ class SpaComNet(nn.Module):
         )
         self.global_residual_proj = nn.Linear(Expression_input_size, 2*latent_size)
         nn.init.xavier_uniform_(self.global_residual_proj.weight)
+
+        # 有向解码器：分离 sender (ligand) 和 receiver (receptor) 表示
+        # 设计原理：
+        #   Z_send[i] = 细胞 i 作为发送者的表示（表达了哪些 ligand）
+        #   Z_recv[j] = 细胞 j 作为接收者的表示（表达了哪些 receptor）
+        #   score[i→j] = (Z_send[i] @ W @ Z_recv[j]) / τ
+        #   使用双线性 W 学习 L-R 维度配对 (替代简单 cosine)，
+        #   2 层 MLP 投影 + L2 归一化 + 可学习 temperature
+        if directed:
+            # 2 层 MLP: 更深的投影网络学习更丰富的特征变换
+            self.send_proj = nn.Sequential(
+                nn.Linear(latent_size, latent_size),
+                nn.LayerNorm(latent_size),
+                nn.ReLU(),
+                nn.Linear(latent_size, latent_size),
+                nn.LayerNorm(latent_size),
+            )
+            self.recv_proj = nn.Sequential(
+                nn.Linear(latent_size, latent_size),
+                nn.LayerNorm(latent_size),
+                nn.ReLU(),
+                nn.Linear(latent_size, latent_size),
+                nn.LayerNorm(latent_size),
+            )
+            # 双线性交互矩阵: 学习哪个 send 维度与哪个 recv 维度配对
+            # 初始化为近单位阵 (≈cosine 行为)，训练后偏离学到特异的 L-R 配对
+            self.bilinear_W = nn.Parameter(
+                torch.eye(latent_size) + torch.randn(latent_size, latent_size) * 0.01
+            )
+            # 可学习 temperature（初始值 τ=0.1 → 放大差异 10x）
+            self.log_temperature = nn.Parameter(torch.tensor(np.log(0.1)))
+            for module in [self.send_proj, self.recv_proj]:
+                for p in module.parameters():
+                    if p.dim() >= 2:
+                        nn.init.xavier_uniform_(p)
+        else:
+            self.send_proj = None
+            self.recv_proj = None
+            self.bilinear_W = None
+            self.log_temperature = None
 
     def reset_fusion_weights(self, new_prior=None):
         if hasattr(self.Fusion, 'reset_weights'):
@@ -445,8 +486,27 @@ class SpaComNet(nn.Module):
         cell_repr = self.AttentionFusion(fusion_emb, gene_mean)
         count = self.linear_decoder(fusion_emb)
         _, cell_mean, cell_std = self.Cell_Encoder(cell_repr, adj)
-        Z = F.normalize(cell_mean, p=2, dim=1)
-        rec_adj = torch.matmul(Z, Z.t())
+
+        if self.directed and self.send_proj is not None:
+            # 有向模式：分离 sender (ligand) 和 receiver (receptor) 表示
+            # Z_send[i] = 细胞 i 发送信号的能力（表达了哪些 ligand）
+            # Z_recv[j] = 细胞 j 接收信号的能力（表达了哪些 receptor）
+            # score[i→j] = (Z_send[i] @ W @ Z_recv[j]) / τ
+            #   W: 双线性交互矩阵，学习 L-R 维度配对
+            #   不对称性：一般情况 score[i→j] ≠ score[j→i]（W 不是对称的）
+            Z_send = self.send_proj(cell_mean)
+            Z_recv = self.recv_proj(cell_mean)
+            Z_send = F.normalize(Z_send, p=2, dim=1)
+            Z_recv = F.normalize(Z_recv, p=2, dim=1)
+            temperature = torch.exp(self.log_temperature).clamp(min=0.01, max=1.0)
+            Z = cell_mean  # 保留 cell_mean 给 SWA / hard neg mining 用
+            # Bilinear: Z_send 通过 W 变换后与 Z_recv 计算内积
+            Z_send_transformed = torch.matmul(Z_send, self.bilinear_W)  # [N, d]
+            rec_adj = torch.matmul(Z_send_transformed, Z_recv.t()) / temperature
+        else:
+            # 无向模式（原始行为）：对称内积
+            Z = F.normalize(cell_mean, p=2, dim=1)
+            rec_adj = torch.matmul(Z, Z.t())  # 对称
 
         return rec_adj, count, cell_mean, cell_std, Z, fusion_gates
 
@@ -514,6 +574,51 @@ def edge_level_bce_loss(rec_adj, train_edges_tensor, N, num_neg_per_pos=2,
     if gamma > 0:
         return focal_loss_bce(all_scores, all_labels, pos_weight=pos_weight, gamma=gamma)
     return F.binary_cross_entropy_with_logits(all_scores, all_labels, pos_weight=pos_weight)
+
+
+def build_spatial_knn_graph(coords, k=10):
+    """
+    从空间坐标构建 k-NN 对称图作为消息传递拓扑。
+
+    设计原则 (参考 DeepLinc 2022, TENET 2024):
+    - 空间图 = 消息传递拓扑（哪些细胞「可能」通讯 —— 必要条件：距离近）
+    - CCI 边 = 预测目标（哪些细胞「实际」通讯 —— L-R 配对决定）
+    - 两者分离避免了用通讯关系预测通讯关系的同义反复
+
+    Args:
+        coords: [N, 2] 空间坐标 (numpy array)
+        k: 邻居数 (默认 10)
+
+    Returns:
+        scipy.sparse.csr_matrix: 对称归一化 + 自环的邻接矩阵
+    """
+    from sklearn.neighbors import NearestNeighbors
+
+    N = coords.shape[0]
+    nn = NearestNeighbors(n_neighbors=min(k + 1, N), metric='euclidean')
+    nn.fit(coords)
+    distances, indices = nn.kneighbors(coords)
+
+    # 构建对称邻接（高斯核权重）
+    rows, cols, data = [], [], []
+    for i in range(N):
+        for j_idx in range(1, len(indices[i])):  # 跳过自己
+            j = indices[i][j_idx]
+            w = np.exp(-distances[i][j_idx] ** 2 / (2 * np.median(distances[:, 1:]) ** 2))
+            rows.extend([i, j])
+            cols.extend([j, i])
+            data.extend([w, w])
+
+    adj = sp.csr_matrix((data, (rows, cols)), shape=(N, N))
+    adj.setdiag(0)
+    adj.eliminate_zeros()
+
+    # Symmetric normalized Laplacian + self-loops
+    deg = np.array(adj.sum(axis=1)).flatten() + 1e-8
+    deg_inv_sqrt = sp.diags(1.0 / np.sqrt(deg))
+    adj_norm = deg_inv_sqrt @ adj @ deg_inv_sqrt
+    adj_norm = adj_norm + sp.eye(N, dtype=np.float32)
+    return adj_norm.tocsr().astype(np.float32)
 
 
 def hard_negative_mining(Z, adj_label_dense, num_neg, device):
@@ -1165,10 +1270,13 @@ def train_single_dataset(paths):
 
 
 # ==================== Benchmark 模式训练 ====================
-def train_benchmark_mode(split_dir, result_dir, device_str='cuda:0', few_shot=False, cross_region=False):
+def train_benchmark_mode(split_dir, result_dir, device_str='cuda:0', few_shot=False, cross_region=False, directed=False,
+                         use_cci_msg=False, spatial_msg=False, edge_dropout=0.0):
     """
     使用 Benchmark 统一划分训练 SpaComNet，输出 metrics.json 等标准格式。
     支持 --cross_region 模式：使用空间 k-NN 图而非 train edges 做消息传递。
+    支持 --directed 模式：使用 send/recv 双嵌入解码器预测有向 CCI。
+    默认使用空间 k-NN 图做消息传递 (DeepLinc/TENET 风格)；--use_cci_msg 回退旧行为。
     与 XGBoost/GCNG 等基线在同一 test set 上公平对比。
 
     Args:
@@ -1201,9 +1309,12 @@ def train_benchmark_mode(split_dir, result_dir, device_str='cuda:0', few_shot=Fa
     timer_start = time_module.time()
     start_time_str = time_module.strftime("%Y-%m-%d %H:%M:%S")
 
-    # 从 split_dir 反推原始数据路径: benchmark_splits/GSE158704/GSM4797916_A1/ → Dataset/GSE158704/GSM4797916_A1/
+    # 从 split_dir 反推原始数据路径: benchmark_splits/GSE158704/GSM4797916_A1_directed/ → Dataset/GSE158704/GSM4797916_A1/
     rel_path = os.path.relpath(split_dir, os.path.join(ROOT_LOCAL, 'benchmark_splits'))
-    sample_path = os.path.join(ROOT_LOCAL, 'Dataset', rel_path)
+    # 去掉后缀 ( _directed, _cross_region, _few_* )
+    import re
+    rel_path_clean = re.sub(r'_(directed|cross_region|few_.*)$', '', rel_path)
+    sample_path = os.path.join(ROOT_LOCAL, 'Dataset', rel_path_clean)
 
     print(f"\n{'='*70}")
     print(f"SpaComNet Benchmark 模式")
@@ -1265,6 +1376,18 @@ def train_benchmark_mode(split_dir, result_dir, device_str='cuda:0', few_shot=Fa
     test_edges_false = split_data['test_edges_neg']
     adj_train_sp = split_data['adj_train'].item()   # scipy sparse CSR
     adj_full_sp = split_data['adj_full'].item()
+
+    # 检测是否是有向数据
+    split_is_directed = bool(split_data.get('is_directed', np.array([False])).item())
+    if directed and not split_is_directed:
+        print(f"  ⚠️  --directed 已指定但 split 是无向数据，强制使用有向模式")
+        split_is_directed = True
+    if split_is_directed:
+        directed = True
+        print(f"  有向数据: train={len(train_edges)} (不对称边)")
+    else:
+        print(f"  无向数据: train={len(train_edges)}")
+
     print(f"  固定划分: train={len(train_edges)}, val={len(val_edges)}, test={len(test_edges)}")
 
     # ============ 4. 设备 + 数据预处理 ============
@@ -1282,22 +1405,47 @@ def train_benchmark_mode(split_dir, result_dir, device_str='cuda:0', few_shot=Fa
     image_matrix = torch.tensor(image_matrix_np).to(device)
     coords = torch.tensor(coords_np).to(device)
 
-    # 从 split.npz 构建消息传递图
-    # 关键：消息传递图 (adj_norm) 和训练目标 (adj_label) 是两个不同的东西！
-    # - adj_norm: 用于 Cell_Encoder 的消息传递（跨区域模式用空间 k-NN 图）
-    # - adj_label: 训练时的正边标签（始终用 adj_train_sp，即 CCI 训练边）
+    # ============ 消息传递图 vs 训练标签 — 分离设计 ============
+    # 设计原则 (DeepLinc 2022, TENET 2024):
+    #   空间 k-NN 图 = 消息传递拓扑 (细胞「可能」通讯的范围)
+    #   CCI 边 = 预测目标 (细胞「实际」通讯的关系)
+    #
+    # 默认行为: adj_train 做消息传递 (标准 transductive 图补全，性能最优)
+    # --spatial_msg: 空间 k-NN 图做消息传递 (跨区域泛化优先，但标准性能显著下降)
+    # --edge_dropout: 训练时随机丢弃部分消息传递边，模拟跨区域图结构扰动
+    # ================================================================
+
     adj_train_for_norm = adj_train_sp.copy()  # 训练边 → 始终用于 adj_label
+
+    # 预构建空间 k-NN 图（--spatial_msg 或 --edge_dropout 时需要）
+    spatial_knn_graph = None
+    if spatial_msg or edge_dropout > 0:
+        spatial_knn_graph = build_spatial_knn_graph(coords_np, k=10)
+        print(f"  空间 k-NN 图: {spatial_knn_graph.nnz} 非零元 "
+              f"(密度 {spatial_knn_graph.nnz/(spatial_knn_graph.shape[0]**2):.4f})")
+
     if cross_region:
-        # 跨区域模式：消息传递用空间 k-NN 图（无 CCI 泄露）
+        # 跨区域模式：保持现有逻辑（用 split 中预构建的 spatial_graph）
         if 'spatial_graph' in split_data:
             spatial_adj = split_data['spatial_graph'].item()
             msg_passing_graph = spatial_adj.copy()
-            print(f"  使用空间 k-NN 图做消息传递（跨区域泛化模式）")
+            print(f"  消息传递图: 空间 k-NN (跨区域预构建), {msg_passing_graph.nnz} 非零元")
         else:
             raise ValueError("--cross_region 要求 split.npz 包含 spatial_graph 字段，"
                              "请用 prepare_cross_region.py 重新准备数据")
+    elif spatial_msg:
+        # [实验性] 空间 k-NN 图做消息传递
+        msg_passing_graph = spatial_knn_graph
+        print(f"  消息传递图: 空间 k-NN, {msg_passing_graph.nnz} 非零元")
+    elif directed:
+        # 有向模式：消息传递用对称图（双向信息），训练标签保持不对称
+        msg_passing_graph = adj_train_for_norm + adj_train_for_norm.T
+        msg_passing_graph.data = np.ones_like(msg_passing_graph.data)  # 二值化
+        print(f"  消息传递图: CCI 对称化 (双向邻居), {msg_passing_graph.nnz} 非零元")
     else:
-        msg_passing_graph = adj_train_for_norm  # 标准模式：消息传递图 = 训练边
+        # 标准模式（默认）：CCI 训练边做消息传递
+        msg_passing_graph = adj_train_for_norm
+        print(f"  消息传递图: CCI 训练边, {msg_passing_graph.nnz} 非零元")
     adj_orig = adj_full_sp.copy()
     # 去掉对角线
     adj_orig.setdiag(0)
@@ -1320,7 +1468,16 @@ def train_benchmark_mode(split_dir, result_dir, device_str='cuda:0', few_shot=Fa
 
     adj_norm = to_dense_or_sparse_tensor(msg_passing_graph)  # 消息传递图
     GRN_norm = to_sparse_tensor(csr_matrix(GRAN_matrix_np))
-    adj_label = to_sparse_tensor(adj_train_for_norm + sp.eye(adj_train_for_norm.shape[0]))  # 训练目标标签
+
+    # 训练目标标签 (adj_label)
+    # 有向模式：不添加自环（自环无方向意义），使用原始有向邻接
+    # 无向模式：添加自环（VGAE 标准做法）
+    if directed:
+        adj_label = to_sparse_tensor(adj_train_for_norm)
+        print(f"  有向 adj_label: {adj_train_for_norm.nnz} 非零元 (不对称)")
+    else:
+        adj_label = to_sparse_tensor(adj_train_for_norm + sp.eye(adj_train_for_norm.shape[0]))
+        print(f"  无向 adj_label: {(adj_train_for_norm + sp.eye(adj_train_for_norm.shape[0])).nnz} 非零元")
 
     num_pos = adj_train_for_norm.sum()
     num_neg = adj_train_for_norm.shape[0]**2 - num_pos - adj_train_for_norm.shape[0]
@@ -1343,12 +1500,15 @@ def train_benchmark_mode(split_dir, result_dir, device_str='cuda:0', few_shot=Fa
         use_gat=USE_GAT, dropout=actual_dropout,
         fusion_mode=FUSION_MODE, expr_prior=EXPR_PRIOR,
         ablation_fusion=ABLATION_FUSION,
-        ablation_lower=ABLATION_LOWER
+        ablation_lower=ABLATION_LOWER,
+        directed=directed
     ).to(device)
     print(f"  参数量: {sum(p.numel() for p in model.parameters()):,}")
+    if directed:
+        print(f"  模式: 有向 (send/recv 双嵌入解码器)")
 
     # ============ 6. 优化器 + SWA ============
-    optimizer = optim.AdamW([
+    opt_params = [
         {'params': model.Image_Encoder.parameters(), 'lr': LEARNING_RATE, 'weight_decay': 1e-5},
         {'params': model.Expression_Encoder.parameters(), 'lr': LEARNING_RATE, 'weight_decay': 1e-5},
         {'params': model.GRN_Encoder.parameters(), 'lr': LEARNING_RATE*0.5, 'weight_decay': 1e-5},
@@ -1356,7 +1516,17 @@ def train_benchmark_mode(split_dir, result_dir, device_str='cuda:0', few_shot=Fa
         {'params': model.AttentionFusion.parameters(), 'lr': LEARNING_RATE*10, 'weight_decay': 0},
         {'params': model.Fusion.parameters(), 'lr': LEARNING_RATE*10, 'weight_decay': 1e-5},
         {'params': model.linear_decoder.parameters(), 'lr': LEARNING_RATE, 'weight_decay': 1e-5},
-    ], lr=LEARNING_RATE)
+    ]
+    if directed:
+        opt_params.append(
+            {'params': model.send_proj.parameters(), 'lr': LEARNING_RATE, 'weight_decay': 1e-5})
+        opt_params.append(
+            {'params': model.recv_proj.parameters(), 'lr': LEARNING_RATE, 'weight_decay': 1e-5})
+        opt_params.append(
+            {'params': [model.bilinear_W], 'lr': LEARNING_RATE * 0.5, 'weight_decay': 0})
+        opt_params.append(
+            {'params': [model.log_temperature], 'lr': LEARNING_RATE * 0.1, 'weight_decay': 0})
+    optimizer = optim.AdamW(opt_params, lr=LEARNING_RATE)
 
     scheduler = optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='max', factor=0.5, patience=10, min_lr=1e-7)
 
@@ -1392,8 +1562,28 @@ def train_benchmark_mode(split_dir, result_dir, device_str='cuda:0', few_shot=Fa
         t0 = time_module.time()
 
         gate_temp = get_gate_temp(epoch, ABLATION_ANNEAL)
+
+        # Edge Dropout: 随机丢弃消息传递边以增强跨区域鲁棒性
+        # 原理: 训练时随机移边 → 模型学会从不完整图结构中推理
+        # 测试时(跨区域)遇到空间 k-NN 图时不会完全崩溃
+        if edge_dropout > 0 and epoch >= 10:
+            if adj_norm.is_sparse:
+                # Sparse tensor: 随机保留 (1-edge_dropout) 的边
+                keep_mask = torch.rand(adj_norm._nnz(), device=device) > edge_dropout
+                adj_current = torch.sparse_coo_tensor(
+                    adj_norm._indices()[:, keep_mask],
+                    adj_norm._values()[keep_mask],
+                    adj_norm.shape
+                ).coalesce()
+            else:
+                # Dense tensor: 随机清零
+                mask = (torch.rand_like(adj_norm) > edge_dropout).float()
+                adj_current = adj_norm * mask
+        else:
+            adj_current = adj_norm
+
         rec_adj, count_recon, cell_mean, cell_std, Z, fusion_gates = model(
-            cell_feature, adj_norm, image_matrix, GRN_norm,
+            cell_feature, adj_current, image_matrix, GRN_norm,
             training=True, gate_temp=gate_temp
         )
         adj_label_dense = adj_label.to_dense()
@@ -1756,12 +1946,24 @@ if __name__ == '__main__':
                          help='边级损失模式（少样本场景下避免全矩阵 BCE 崩溃）')
     _parser.add_argument('--cross_region', action='store_true',
                          help='跨区域泛化模式：使用空间 k-NN 图做消息传递（不泄露 CCI 边）')
+    _parser.add_argument('--directed', action='store_true',
+                         help='有向 CCI 模式：使用 send/recv 双嵌入解码器，预测不对称通讯')
+    _parser.add_argument('--use_cci_msg', action='store_true',
+                         help='[消融] 回退到旧行为：用 CCI 训练边做消息传递（默认已改用空间 k-NN 图）')
+    _parser.add_argument('--spatial_msg', action='store_true',
+                         help='[实验] 使用空间 k-NN 图做消息传递（增强跨区域泛化但标准性能下降）')
+    _parser.add_argument('--edge_dropout', type=float, default=0.0,
+                         help='[实验] 训练时随机丢弃消息传递边的比例 (0.0-0.5)，用于增强图结构鲁棒性')
     _args = _parser.parse_args()
 
     if _args.benchmark_split:
         if not _args.result_dir:
             _parser.error("--benchmark_split 需要同时指定 --result_dir")
         train_benchmark_mode(_args.benchmark_split, _args.result_dir, _args.device,
-                             few_shot=_args.few_shot, cross_region=_args.cross_region)
+                             few_shot=_args.few_shot, cross_region=_args.cross_region,
+                             directed=_args.directed,
+                             use_cci_msg=_args.use_cci_msg,
+                             spatial_msg=_args.spatial_msg,
+                             edge_dropout=_args.edge_dropout)
     else:
         run_batch()

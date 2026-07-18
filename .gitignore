@@ -51,3 +51,45 @@ analyze_ablation.py
 analyze_detail.py
 generate_charts.py
 generate_report.py
+
+# Benchmark auto-generated (too large)
+benchmark_results/
+benchmark_splits/
+benchmark_reports/
+benchmark_progress/
+
+# Results (regeneratable)
+result/
+result_old/
+
+# Archived old code
+archive/
+
+# External cloned repos
+benchmark/external/DeepCCI_repo/
+benchmark/external/SpaGraphCCI/
+
+# Reference papers
+article/
+
+# Old training scripts
+train_v4.py
+ablation_runner.py
+ablation_run.log
+
+# Large data files
+*.npz
+*.npy
+*.rar
+*.tar
+*.zip
+*.7z
+
+# One-off scripts
+csv_to_npy.py
+gate_diagnosis.py
+test.py
+*.sh
+
+# Output logs
+result/training_log.txt

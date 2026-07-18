@@ -1,2 +1,0 @@
-﻿dataset,ablation_tag,status,test_roc,test_ap,best_val_roc,n_cells,n_genes,img_dim,hidden,latent,dropout,fusion_mode,lower_bound,anneal,capacity,imbalance_ratio,adaptive_gamma,reset_count,swa_used,start_time,end_time,elapsed_formatted,elapsed_seconds,parent_path
-GSM9040999_square,ablation_cap_reduce_over_noSWA,成功,0.4671,0.5189,0.467,8000,18085,100352,256,128,0.8,gated,0.3,3stage,reduce_over,1576.6,5.0,6,False,2026-06-27 05:54:41,2026-06-27 06:34:24,0h39m42s,2382,Dataset/GSE299573

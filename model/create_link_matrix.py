@@ -55,17 +55,32 @@ def compute_distance(coordinate_path,platform):
     # 使用欧氏距离计算spot之间的距离
     if platform == "10X":
         if coordinate_path.endswith('.tsv'):
-            coordinate = pd.read_csv(coordinate_path, sep="\t",names=["barcode", "in_tissue", "row", "col", "imagerow", "imagecol"])
-            coordinate.columns = ["barcode", "in_tissue", "row", "col", "imagerow", "imagecol"]
-            coordinate = coordinate.loc[:, ~coordinate.columns.str.contains("Unname")]
-            coordinate = coordinate[coordinate['in_tissue'] == 1]
+            coordinate = pd.read_csv(coordinate_path, sep="\t")
         elif coordinate_path.endswith('.csv'):
-            coordinate = pd.read_csv(coordinate_path, sep=",",names=["barcode", "in_tissue", "row", "col", "imagerow", "imagecol"])
-            coordinate = coordinate.loc[:, ~coordinate.columns.str.contains("Unname")]
-            coordinate.columns = ["barcode", "in_tissue", "row", "col", "imagerow", "imagecol"]
-            coordinate = coordinate[coordinate['in_tissue'] == 1]
+            coordinate = pd.read_csv(coordinate_path, sep=",")
         else:
             raise ValueError("Unsupported file format. Only .tsv and .csv files are supported.")
+        # 标准化列名
+        coordinate.columns = [c.lower().strip() for c in coordinate.columns]
+        # 映射列名：处理有无表头、不同命名的情况
+        col_map = {}
+        for c in coordinate.columns:
+            if c in ('barcode',):
+                col_map[c] = 'barcode'
+            elif c in ('in_tissue',):
+                col_map[c] = 'in_tissue'
+            elif c in ('array_row',):
+                col_map[c] = 'row'
+            elif c in ('array_col',):
+                col_map[c] = 'col'
+            elif c in ('pxl_row_in_fullres', 'px_row_in_fullres', 'imagerow'):
+                col_map[c] = 'imagerow'
+            elif c in ('pxl_col_in_fullres', 'px_col_in_fullres', 'imagecol'):
+                col_map[c] = 'imagecol'
+        coordinate.rename(columns=col_map, inplace=True)
+        # 过滤 in_tissue=1
+        if 'in_tissue' in coordinate.columns:
+            coordinate = coordinate[coordinate['in_tissue'] == 1]
         vector_X = np.array(coordinate['imagecol'])
         vector_Y = np.array(coordinate['imagerow'])
     elif platform == "HDST":

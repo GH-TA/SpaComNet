@@ -31,7 +31,7 @@ METHOD_SCRIPT = {
     'xgboost': 'benchmark/baselines/xgboost_baseline.py',
     'spatial_gcn': 'benchmark/baselines/spatial_gcn_baseline.py',
     'image_gcn': 'benchmark/baselines/image_gcn_baseline.py',
-    'spacomnet': 'train_v4.py',
+    'spacomnet': 'train.py',
 }
 
 PYTHON_EXE = os.path.join(os.path.dirname(sys.executable), 'python.exe')

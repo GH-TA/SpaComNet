@@ -66,33 +66,115 @@ python -c "import scanpy; print(f'scanpy: {scanpy.__version__}')"
 
 ```
 SCN/
-├── train_v4.py                    # 唯一训练脚本 (支持 benchmark/few_shot/cross_region 多模式)
-├── model/args.py                  # 全局配置参数
+├── train.py                        # 训练入口 (支持 benchmark/few_shot/cross_region/directed)
+├── train_v4.py                     # [备份] 旧版，一周后删除
+├── File_organization.py            # 第1步: 整理 GEO 原始数据 → Dataset/
+├── process_data.py                 # 第2步: 处理特征 (GRN/图像/邻接矩阵)
+├── model/                          # 模型核心库
+│   ├── __init__.py                 # 公开 API 导出
+│   ├── args.py                     # 全局配置 (超参/消融/路径)
+│   ├── layers.py                   # 基础层: GraphConvSparse, VGAE, Linear_Encoder, AttentionFusion
+│   ├── fusion.py                   # 融合模块: GatedFusion, FiLMFusion, Hadamard... (7种)
+│   ├── spacomnet.py                # SpaComNet 主模型 (含有向 bilinear 解码器)
+│   ├── training.py                 # 损失函数 + 训练工具 (focal/edge_bce/knn_graph/hard_neg...)
+│   ├── models.py                   # [兼容] 旧版 re-export
+│   ├── create_link_matrix.py       # GRN + 空间邻接矩阵构建
+│   ├── image_crop.py               # ResNet50 图像特征提取
+│   └── metrics.py                  # 评估指标
 ├── benchmark/
-│   ├── config.py                  # Benchmark 配置 + 方法注册表
-│   ├── prepare_benchmark.py       # 数据预处理: 生成固定 train/val/test 划分
-│   ├── run_benchmark.py           # 标准 benchmark 编排器 (12 方法)
-│   ├── compare_results.py         # 汇总 + 图表生成
-│   ├── utils.py                   # 共享工具 (load/save/metrics/split)
-│   ├── run_few_shot.py            # 少样本 benchmark 编排器
-│   ├── compare_few_shot.py        # 少样本结果汇总 + 性能曲线
-│   ├── prepare_cross_region.py    # 跨区域任务: 按空间坐标划分左右半区
-│   ├── run_cross_region.py        # 跨区域 benchmark 编排器
-│   ├── annotate_cell_types.py     # 细胞类型标注 (Leiden 聚类)
-│   ├── evaluate_cross_cell_type.py # 跨细胞类型通讯评估
-│   └── baselines/
-│       ├── xgboost_baseline.py
-│       ├── gcng_baseline.py
-│       ├── spatial_baselines.py   # SpatialGCN/ImageGCN/SpatialGAT 共享代码
-│       ├── spatial_gcn_baseline.py
-│       ├── image_gcn_baseline.py
-│       └── spatial_gat_baseline.py
-├── Dataset/                       # 原始数据 (从 GEO 下载后放入，不上传 Git)
-│   ├── GSE158704/                 # MERFISH 小鼠脑 (4 样本)
-│   └── GSE299573/                 # Visium 人心 (1 样本)
-├── benchmark_splits/              # 预处理后的固定数据划分
-├── benchmark_results/             # 实验结果输出
-└── benchmark_reports/             # 汇总图表 + HTML 报告
+│   ├── config.py                   # Benchmark 配置 + 方法注册表
+│   ├── prepare_benchmark.py        # 数据预处理: 生成固定 train/val/test 划分
+│   ├── run_benchmark.py            # 标准 benchmark 编排器 (12 方法)
+│   ├── compare_results.py          # 汇总 + 图表生成
+│   ├── utils.py                    # 共享工具 (load/save/metrics/split)
+│   ├── run_few_shot.py             # 少样本 benchmark 编排器
+│   ├── prepare_cross_region.py     # 跨区域: 按空间坐标划分左右半区
+│   ├── run_cross_region.py         # 跨区域 benchmark 编排器
+│   ├── prepare_directed_cci.py     # 有向 CCI: L-R 数据库 → 有向邻接
+│   ├── prepare_benchmark_directed.py # 有向数据划分
+│   ├── run_directed_benchmark.py   # 有向 benchmark 编排器
+│   ├── compare_directed_benchmark.py # 有向结果对比
+│   └── baselines/                  # 基线方法 (XGBoost, GCNG, SpatialGCN...)
+├── Dataset/                        # 原始数据 (GEO 下载，不上传 Git)
+├── benchmark_splits/               # 预处理后的固定数据划分
+├── benchmark_results/              # 实验结果输出
+└── benchmark_reports/              # 汇总图表 + HTML 报告
+```
+
+---
+
+## 完整工作流 (5 步)
+
+从原始 GEO 数据到 benchmark 结果，按顺序运行以下步骤：
+
+```
+第1步                  第2步              第3步                 第4步          第5步
+File_organization.py → process_data.py → prepare_benchmark.py → train.py → run_benchmark.py
+ (整理GEO原始数据)      (生成GRN/图像特征)   (生成固定划分)         (训练模型)   (批量评估)
+```
+
+### Step 1: 整理原始数据
+
+```bash
+python File_organization.py
+```
+从 GEO 下载的 `.tar.gz` 压缩包 → 自动解压、扁平化、标准化命名 → `Dataset/GSE*/GSM*/`
+
+### Step 2: 处理特征
+
+```bash
+python process_data.py
+```
+读取 `Dataset/` 中的样本 → 生成 GRN 矩阵、ResNet50 图像特征、空间邻接矩阵 → 保存到各样本的 `spatial/` 目录
+
+### Step 3: 准备 Benchmark 划分
+
+```bash
+# 标准划分 (85/15 train/test, seed=42)
+python benchmark/prepare_benchmark.py
+
+# 有向 CCI (需先运行标准划分)
+python benchmark/prepare_directed_cci.py
+python benchmark/prepare_benchmark_directed.py
+
+# 跨区域泛化
+python benchmark/prepare_cross_region.py --k 10
+```
+输出: `benchmark_splits/<dataset>/<sample>/` (split.npz + features.npz)
+
+### Step 4: 训练模型
+
+```bash
+# 标准模式
+python train.py \
+    --benchmark_split benchmark_splits/GSE158704/GSM4797916_A1 \
+    --result_dir benchmark_results/GSE158704/GSM4797916_A1/spacomnet \
+    --device cuda:0
+
+# 有向模式 (Bilinear 解码器: Z_send @ W @ Z_recv.T)
+python train.py \
+    --benchmark_split benchmark_splits/GSE158704/GSM4797916_A1_directed \
+    --result_dir benchmark_results/_directed/GSM4797916_A1/spacomnet \
+    --device cuda:0 --directed
+
+# 实验性 flags: --edge_dropout 0.3  --spatial_msg  --few_shot
+```
+
+### Step 5: 运行 Benchmark
+
+```bash
+# 标准 benchmark
+python benchmark/run_benchmark.py --only spacomnet,xgboost --device cuda:0
+
+# 有向 benchmark
+python benchmark/run_directed_benchmark.py --methods spacomnet,xgboost --device cuda:0
+
+# 跨区域 benchmark
+python benchmark/run_cross_region.py --methods spacomnet,spatial_gcn,xgboost --device cuda:0
+
+# 汇总结果
+python benchmark/compare_results.py --chart --html
+python benchmark/compare_directed_benchmark.py --chart --html
 ```
 
 ---
@@ -321,6 +403,13 @@ screen -S bench_fewshot
 screen -S bench_crossregion
 ```
 
+### nohup 方式
+
+```bash
+nohup python ablation_runner.py > run.log 2>&1 &
+tail -f run.log   # 查看实时日志
+```
+
 ### 监控训练进度
 
 ```bash
@@ -331,12 +420,28 @@ watch -n 2 nvidia-smi
 pip install nvitop
 nvitop
 
-# 查看进度 (以跨区域为例)
+# 查看进度
 cat benchmark_results/_cross_region/progress.json
 
 # 查看当前跑的样本
 ls -lt benchmark_results/_cross_region/*/spacomnet/best_model.pth
 ```
+
+### 门控诊断
+
+训练日志中每 50 轮打印一次门控状态：
+
+```
+[门控诊断 Epoch 50] 表达:0.6776 图像:0.3224 熵:0.6277
+```
+
+| 指标 | 正常范围 | 异常 |
+|------|----------|------|
+| 表达权重 (E) | > 0.25 | < 0.15 → 门控坍塌 |
+| 门控熵 | > 0.55 | < 0.4 → 模态坍缩 |
+| Val ROC | 持续上升 | 停滞不涨 |
+
+如出现异常，检查 `train.py` 输出中的 `!! 警告：表达权重过低`。
 
 ---
 
@@ -429,17 +534,33 @@ watch -n 5 "ls -lt benchmark_results/*/sample/*/best_model.pth"
 
 ```
 图像特征 ──→ Image Encoder ──┐
-                             ├──→ Gated Fusion ──→ Attention ──→ Cell Encoder (GCN) ──→ 邻接矩阵
+                             ├──→ GatedFusion ──→ Attention ──→ Cell Encoder (VGAE) ──→ 邻接矩阵
 表达矩阵 ──→ Expression Encoder ──┘    ↑
                                        │
 GRN ──────→ GRN Encoder ───→ gene_mean ─┘
 ```
 
-核心创新:
-- **门控多模态融合**: 动态学习图像/表达权重，自动防坍塌
-- **GRN 编码器**: 基因调控先验注入细胞表示
-- **注意力机制**: 自动对齐基因-细胞特征
-- **空间约束**: Cell Encoder 使用空间图做消息传递
+### 有向模式 (Bilinear 解码器, 2026-07-17)
+
+```
+cell_mean ──→ send_proj (2层MLP) → Z_send ──┐
+                                              ├──→ Z_send @ W @ Z_recv.T / τ → 有向邻接矩阵
+cell_mean ──→ recv_proj (2层MLP) → Z_recv ──┘
+```
+
+- **W**: 可学习双线性交互矩阵 (latent_size x latent_size)，初始化为近单位阵
+- **tau**: 可学习 temperature (初始 0.1)，控制预测置信度
+- **不对称性**: score[i->j] != score[j->i] (W 非对称)，天然支持方向预测
+
+### 代码位置
+
+| 组件 | 文件 | 说明 |
+|------|------|------|
+| GCN/GAT/VGAE 基础层 | `model/layers.py` | GraphConvSparse, VGAE, Linear_Encoder, AttentionFusion |
+| 7种融合模块 | `model/fusion.py` | GatedFusion, FiLMFusion, ConcatFusion... |
+| SpaComNet 主模型 | `model/spacomnet.py` | 含 directed bilinear 解码器 |
+| 损失+训练工具 | `model/training.py` | focal_loss, edge_bce, spatial_loss, knn_graph... |
+| 训练入口 | `train.py` | CLI 入口，支持多模式 |
 
 ## 引用
 
