@@ -683,7 +683,7 @@ def train_single_dataset(paths):
 
 # ==================== Benchmark 模式训练 ====================
 def train_benchmark_mode(split_dir, result_dir, device_str='cuda:0', few_shot=False, cross_region=False, directed=False,
-                         use_cci_msg=False, spatial_msg=False, edge_dropout=0.0):
+                         use_cci_msg=False, spatial_msg=False, edge_dropout=0.0, seed=42):
     """
     使用 Benchmark 统一划分训练 SpaComNet，输出 metrics.json 等标准格式。
     支持 --cross_region 模式：使用空间 k-NN 图而非 train edges 做消息传递。
@@ -704,11 +704,11 @@ def train_benchmark_mode(split_dir, result_dir, device_str='cuda:0', few_shot=Fa
     from benchmark.utils import save_results as bench_save_results
 
     # 固定种子以保证可复现
-    random.seed(42)
-    np.random.seed(42)
-    torch.manual_seed(42)
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
     if torch.cuda.is_available():
-        torch.cuda.manual_seed_all(42)
+        torch.cuda.manual_seed_all(seed)
         torch.cuda.empty_cache()
         torch.cuda.synchronize()
     import gc
@@ -1366,6 +1366,8 @@ if __name__ == '__main__':
                          help='[实验] 使用空间 k-NN 图做消息传递（增强跨区域泛化但标准性能下降）')
     _parser.add_argument('--edge_dropout', type=float, default=0.0,
                          help='[实验] 训练时随机丢弃消息传递边的比例 (0.0-0.5)，用于增强图结构鲁棒性')
+    _parser.add_argument('--seed', type=int, default=42,
+                         help='随机种子 (默认 42，稳定性分析可设不同值)')
     _args = _parser.parse_args()
 
     if _args.benchmark_split:
@@ -1376,6 +1378,7 @@ if __name__ == '__main__':
                              directed=_args.directed,
                              use_cci_msg=_args.use_cci_msg,
                              spatial_msg=_args.spatial_msg,
-                             edge_dropout=_args.edge_dropout)
+                             edge_dropout=_args.edge_dropout,
+                             seed=_args.seed)
     else:
         run_batch()
