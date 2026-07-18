@@ -14,8 +14,14 @@ prepare_all.py — 一键生成所有 benchmark 数据划分
 """
 import os
 import sys
+import io
 import subprocess
 import argparse
+
+# 修复 Windows GBK 编码问题
+if sys.platform == 'win32':
+    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
+    sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8', errors='replace')
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(SCRIPT_DIR)
