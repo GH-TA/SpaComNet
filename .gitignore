@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.venv/
+Dataset/
+benchmark_splits_v3/
+outputs/
+result/
+*.npy
+*.npz
+*.pth
