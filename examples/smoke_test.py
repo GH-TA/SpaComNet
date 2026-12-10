@@ -1,14 +1,20 @@
-"""Generate toy inputs and run one CPU epoch using the SpaComNet training entry point."""
+"""Train and check SpaComNet on a small synthetic sample on CPU."""
 
+import argparse
 import json
 import os
 from pathlib import Path
+from shutil import copyfile
 import subprocess
 import sys
 from tempfile import mkdtemp
 
 import numpy as np
 from scipy.sparse import csr_matrix
+
+
+TF_TARGET_PATH = Path("Dataset/TFTG/Curate/Curate.txt")
+LR_PAIR_PATH = Path("Dataset/L_R_file/human_lr_pair.txt")
 
 
 def adjacency(edges, node_count):
@@ -61,9 +67,9 @@ def generate_inputs(workspace):
     )
 
     priors = {
-        "Dataset/TFTG/Curate/Curate.txt":
+        TF_TARGET_PATH:
             "TF\tgene\nsynthetic0\tsynthetic1\nsynthetic2\tsynthetic3\n",
-        "Dataset/L_R_file/human_lr_pair.txt":
+        LR_PAIR_PATH:
             "lr_pair\nsynthetic4_synthetic5\nsynthetic6_synthetic7\n",
     }
     for relative, content in priors.items():
@@ -73,19 +79,46 @@ def generate_inputs(workspace):
     return sample, node_count
 
 
+def copy_inputs(bundle, workspace):
+    sample = workspace / "sample"
+    inputs = (
+        ("features.npz", sample / "features.npz"),
+        ("split.npz", sample / "split.npz"),
+        ("tf_targets.tsv", workspace / TF_TARGET_PATH),
+        ("lr_pairs.tsv", workspace / LR_PAIR_PATH),
+    )
+    for filename, target in inputs:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        copyfile(bundle / filename, target)
+
+    with np.load(sample / "features.npz") as features:
+        node_count = features["coords"].shape[0]
+    return sample, node_count
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--epochs", type=int, default=1, help="Number of CPU training epochs")
+    parser.add_argument("--generate", action="store_true", help="Generate inputs at runtime")
+    args = parser.parse_args()
+    if args.epochs < 1:
+        parser.error("--epochs must be a positive integer")
+
     root = Path(__file__).resolve().parents[1]
     run_directory = root / "outputs" / "smoke"
     run_directory.mkdir(parents=True, exist_ok=True)
     workspace = Path(mkdtemp(prefix="run-", dir=run_directory))
-    sample, node_count = generate_inputs(workspace)
+    if args.generate:
+        sample, node_count = generate_inputs(workspace)
+    else:
+        sample, node_count = copy_inputs(root / "examples" / "toy_case", workspace)
     results = workspace / "results"
     command = [
         sys.executable, "-X", "utf8", str(root / "train.py"),
         "--benchmark_split", str(sample),
         "--result_dir", str(results),
         "--device", "cpu",
-        "--num_epoch", "1",
+        "--num_epoch", str(args.epochs),
         "--pca_dim", "8",
         "--seed", "42",
     ]
@@ -96,10 +129,12 @@ def main():
         predictions = saved["adj_pred"]
     if predictions.shape != (node_count, node_count) or not np.isfinite(predictions).all():
         raise RuntimeError("Unexpected shape or nonfinite values in saved predictions")
+    if not np.allclose(predictions, predictions.T, rtol=1e-5, atol=1e-6):
+        raise RuntimeError("Saved predictions are not symmetric")
     metrics = json.loads((results / "metrics.json").read_text(encoding="utf-8"))
     if not np.isfinite(metrics["roc_auc"]):
         raise RuntimeError("Saved AUROC is nonfinite")
-    print(f"One CPU epoch completed. Results are in {results}")
+    print(f"CPU training completed. Results are in {results}")
 
 
 if __name__ == "__main__":

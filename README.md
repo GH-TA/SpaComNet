@@ -16,13 +16,15 @@ python -m pip install -r requirements.txt
 
 See the [PyTorch wheel instructions](https://pytorch.org/get-started/previous-versions/#v2110) for a CPU-only or CUDA-specific installation of PyTorch 2.11.0. Install that wheel before installing the other requirements.
 
-## Run a one-epoch example
+## Run the synthetic example
 
 ```sh
 python -X utf8 examples/smoke_test.py
 ```
 
-The example creates a synthetic 48-node graph with generated expression and image features, trains the model on CPU for one epoch, and checks the saved predictions and AUROC. Two synthetic prior tables are generated at runtime. Each invocation writes to a new subdirectory under the ignored `outputs/smoke/` directory.
+The example uses the included [48-node synthetic sample](examples/toy_case), trains the model on CPU for one epoch, and checks the saved predictions and AUROC. Each run writes to a new directory under `outputs/smoke/`.
+
+Run a longer check with `python -X utf8 examples/smoke_test.py --epochs 20`. The [reference metrics](examples/toy_case/reference_run.json) give the validation and held-out test results from one CPU run. Use `--generate` to rebuild the synthetic inputs at runtime.
 
 ## Train on a prepared sample
 

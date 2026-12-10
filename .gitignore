@@ -8,3 +8,5 @@ result/
 *.npy
 *.npz
 *.pth
+!examples/toy_case/features.npz
+!examples/toy_case/split.npz
