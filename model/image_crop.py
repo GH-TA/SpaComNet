@@ -20,7 +20,7 @@ def _import_cv2():
     except ImportError as e:
         raise ImportError(
             "无法导入cv2库，请确认已正确安装opencv-python。"
-            "您可以尝试运行 'pip install opencv-python' 来安装。\n"
+            "请运行 'python -m pip install -r requirements.txt' 安装依赖。\n"
             f"原始错误信息: {e}"
         )
 

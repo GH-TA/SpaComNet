@@ -7,7 +7,7 @@ NS2 (GSM7049133) is the smallest of the 12 samples evaluated in the paper by the
 Run these commands from the repository root in a Python 3.10 environment.
 
 ```sh
-python -m pip install -r requirements-preprocess.txt
+python -m pip install -r requirements.txt
 python -X utf8 examples/visium_ns2/fetch_priors.py
 python -X utf8 -m preprocess.prepare_visium --sample-dir examples/visium_ns2/raw --sample-name GSM7049133_NS2 --output-dir outputs/visium_ns2/prepared
 python -X utf8 train.py --benchmark_split outputs/visium_ns2/prepared --result_dir outputs/visium_ns2/train_300 --device cuda:0 --seed 42 --num_epoch 300 --grn_species human --pca_dim 512

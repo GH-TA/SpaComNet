@@ -4,7 +4,7 @@ SpaComNet infers candidate spatial cell–cell links from gene expression, histo
 
 ## Installation
 
-Use Python 3.10. Install PyTorch and the Python dependencies from the repository root.
+Use Python 3.10. Install the preprocessing and training dependencies from the repository root.
 
 ```sh
 python -m venv .venv
