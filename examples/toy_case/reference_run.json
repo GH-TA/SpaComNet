@@ -1,0 +1,61 @@
+{
+  "command": "python -X utf8 examples/smoke_test.py --epochs 20",
+  "synthetic_sample": true,
+  "seed": 42,
+  "device": "cpu",
+  "python": "3.10.20",
+  "pytorch": "2.11.0+cu128",
+  "completed_epochs": 20,
+  "prediction_shape": [
+    48,
+    48
+  ],
+  "logged_training_loss": [
+    {
+      "epoch_index": 0,
+      "loss": 3.6944
+    },
+    {
+      "epoch_index": 10,
+      "loss": 2.8438
+    }
+  ],
+  "checkpoint_selection": "highest validation AUROC",
+  "best_validation": {
+    "epoch_index": 0,
+    "auroc": 0.58
+  },
+  "held_out_test": {
+    "auroc": 0.31,
+    "average_precision": 0.4098
+  },
+  "validation_history": [
+    {
+      "epoch_index": 0,
+      "auroc": 0.58
+    },
+    {
+      "epoch_index": 5,
+      "auroc": 0.54
+    },
+    {
+      "epoch_index": 10,
+      "auroc": 0.49
+    },
+    {
+      "epoch_index": 15,
+      "auroc": 0.46
+    },
+    {
+      "epoch_index": 19,
+      "auroc": 0.42
+    }
+  ],
+  "input_sha256": {
+    "features.npz": "92de33b2f4b5224e94e35af7c99c0ceeb4d297b6e8122c4268eac7e1d07e24a2",
+    "split.npz": "336d56ec2ee603a3128fc16c40f39cb89fd471bf5c830f1fea5e4d5e7a1d69c4",
+    "tf_targets.tsv": "4249731920621bc75bf75bff44b478292c2eff04ac46751bfdfa49c011bb7ec1",
+    "lr_pairs.tsv": "af37ecdfef4e2defc83fdafae6184f33de869fb8e97335aae8a9cc3710346ed9"
+  },
+  "train_py_sha256": "e42419c4c8c27429936cc0021c5c45db6ca38d650cb00f68ea4e75031aed9b07"
+}

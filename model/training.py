@@ -21,7 +21,8 @@ def focal_loss_bce(inputs, targets, pos_weight=None, gamma=2., alpha=0.25):
 
 
 def edge_level_bce_loss(rec_adj, train_edges_tensor, N, num_neg_per_pos=2,
-                         pos_weight=None, gamma=0.0, device='cuda', temperature=0.2):
+                         pos_weight=None, gamma=0.0, device='cuda', temperature=0.2,
+                         edge_keys=None):
     """
     边级别 BCE + 负采样 — 少样本场景专用。
     避免极端稀疏下全矩阵 BCE 的「全预测零」崩溃。
@@ -32,6 +33,8 @@ def edge_level_bce_loss(rec_adj, train_edges_tensor, N, num_neg_per_pos=2,
         N: 节点数
         num_neg_per_pos: 每条正边采样多少条负边
         temperature: 温度缩放 (<1 放大 logits)
+        edge_keys: 可选 torch.LongTensor, 编码 min(i,j)*N+max(i,j) 的真边 key；
+                   提供时负采样会排除这些真边 (含 train/val/test, 对齐 sample_neg_edges_clean)
     """
     pos_i = train_edges_tensor[:, 0]
     pos_j = train_edges_tensor[:, 1]
@@ -42,7 +45,15 @@ def edge_level_bce_loss(rec_adj, train_edges_tensor, N, num_neg_per_pos=2,
     neg_i = torch.randint(0, N, (num_neg * 5,), device=device)
     neg_j = torch.randint(0, N, (num_neg * 5,), device=device)
     mask = neg_i != neg_j
-    neg_i, neg_j = neg_i[mask][:num_neg], neg_j[mask][:num_neg]
+    neg_i, neg_j = neg_i[mask], neg_j[mask]
+    if edge_keys is not None:
+        # 排除真实 5-NN 边 (含 train/val/test), 负边零污染 (对齐 DeepLinc sample_neg_edges_clean)
+        mn = torch.minimum(neg_i, neg_j)
+        mx = torch.maximum(neg_i, neg_j)
+        key = mn * N + mx
+        is_edge = torch.isin(key, edge_keys)
+        neg_i, neg_j = neg_i[~is_edge], neg_j[~is_edge]
+    neg_i, neg_j = neg_i[:num_neg], neg_j[:num_neg]
     neg_scores = rec_adj[neg_i, neg_j] / temperature
 
     all_scores = torch.cat([pos_scores, neg_scores])
@@ -95,8 +106,6 @@ def build_spatial_knn_graph(coords, k=10):
     adj_norm = adj_norm + sp.eye(N, dtype=np.float32)
     return adj_norm.tocsr().astype(np.float32)
 
-
-# ==================== 困难样本挖掘 ====================
 
 def hard_negative_mining(Z, adj_label_dense, num_neg, device):
     """选择嵌入最相似的 non-edge 对作为困难负样本"""
@@ -248,3 +257,42 @@ def mask_test_edges(adj):
     val_edges_false = get_neg_edges(adj.shape, len(val_edges), adj)
     test_edges_false = get_neg_edges(adj.shape, len(test_edges), adj)
     return adj_train, train_edges, val_edges, val_edges_false, test_edges, test_edges_false
+
+
+# ==================== 对比学习损失 ====================
+
+def contrastive_loss(Z, train_edges_tensor, N, num_neg=5000, temperature=0.2, device='cuda'):
+    """
+    InfoNCE 风格对比损失 — 增强嵌入排序能力。
+
+    正样本: 已知 CCI 边的细胞对 → 拉近嵌入
+    负样本: 随机采样的非边对 → 推远嵌入
+
+    Args:
+        Z: [N, D] 归一化后的细胞嵌入
+        train_edges_tensor: [E, 2] 训练边索引
+        N: 细胞数
+        num_neg: 负样本数（大图自动限制）
+        temperature: 对比温度 (越小排序越锐利, default 0.2)
+    """
+    import math
+    Z_norm = F.normalize(Z, p=2, dim=1)
+    pos_i, pos_j = train_edges_tensor[:, 0], train_edges_tensor[:, 1]
+    pos_scores = (Z_norm[pos_i] * Z_norm[pos_j]).sum(dim=1) / temperature  # [E]
+
+    # 随机负采样
+    actual_neg = min(num_neg, N * 10)
+    neg_i = torch.randint(0, N, (actual_neg * 3,), device=device)
+    neg_j = torch.randint(0, N, (actual_neg * 3,), device=device)
+    mask = neg_i != neg_j
+    neg_i, neg_j = neg_i[mask][:actual_neg], neg_j[mask][:actual_neg]
+    neg_scores = (Z_norm[neg_i] * Z_norm[neg_j]).sum(dim=1) / temperature
+
+    pos_loss = -pos_scores.mean()
+    neg_loss = torch.logsumexp(neg_scores, dim=0) - math.log(len(neg_scores))
+
+    return pos_loss + neg_loss
+
+
+# ==================== 图扩散: 扩展 GCN 感受野 ====================
+

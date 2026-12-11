@@ -1,95 +1,12 @@
-# Python
 __pycache__/
 *.py[cod]
-*.so
-*.egg-info/
-dist/
-build/
-
-# Virtual environment
-venv/
 .venv/
-env/
-
-# IDE
-.vscode/
-.idea/
-*.swp
-*.swo
-
-# Jupyter
-.ipynb_checkpoints/
-
-# Model checkpoints (too large)
-*.pth
-*.ckpt
-*.h5
-*.pb
-*.onnx
-
-# Dataset (large files, stored on server)
 Dataset/
-data/
-
-# Results that can be regenerated
-result/SpaComNet_best.pth
-*.log
-
-# OS
-.DS_Store
-Thumbs.db
-Desktop.ini
-
-# Claude
-.claude/
-
-# Progress files (auto-generated)
-ablation_progress_*.json
-
-# Temp scripts
-analyze_ablation.py
-analyze_detail.py
-generate_charts.py
-generate_report.py
-
-# Benchmark auto-generated (too large)
-benchmark_results/
-benchmark_splits/
-benchmark_reports/
-benchmark_progress/
-
-# Results (regeneratable)
+benchmark_splits_v3/
+outputs/
 result/
-result_old/
-
-# Archived old code
-archive/
-
-# External cloned repos
-benchmark/external/DeepCCI_repo/
-benchmark/external/SpaGraphCCI/
-
-# Reference papers
-article/
-
-# Old training scripts
-train_v4.py
-ablation_runner.py
-ablation_run.log
-
-# Large data files
-*.npz
 *.npy
-*.rar
-*.tar
-*.zip
-*.7z
-
-# One-off scripts
-csv_to_npy.py
-gate_diagnosis.py
-test.py
-*.sh
-
-# Output logs
-result/training_log.txt
+*.npz
+*.pth
+!examples/toy_case/features.npz
+!examples/toy_case/split.npz

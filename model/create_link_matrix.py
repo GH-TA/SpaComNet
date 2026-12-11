@@ -316,3 +316,235 @@ def write_csv_matrix(matrix, filename, ifindex=False, ifheader=True, rownames=No
 
     pd.DataFrame(matrix, index=rownames, columns=colnames).to_csv(filename+'.csv', index=ifindex, header=ifheader)
 
+
+def GRAN_split(tf_target_file, count, L_R_file):
+    """Split GRAN into separate L-R and TF-target component matrices.
+
+    Returns:
+        A_LR: sparse CSR matrix [G, G] — L-R interaction edges only
+        A_TF: sparse CSR matrix [G, G] — TF→target regulation edges only
+    """
+    gene_names = list(count.columns)
+    G = len(gene_names)
+    gene_index = {g: i for i, g in enumerate(gene_names)}
+
+    A_LR = sp.lil_matrix((G, G), dtype=np.float32)
+    A_TF = sp.lil_matrix((G, G), dtype=np.float32)
+
+    # L-R pairs
+    for _, row in L_R_file.iterrows():
+        lr = row.get("lr_pair", "")
+        if "_" in str(lr):
+            parts = str(lr).split("_", 1)
+            g1, g2 = parts[0], parts[1]
+            if g1 in gene_index and g2 in gene_index:
+                i, j = gene_index[g1], gene_index[g2]
+                A_LR[i, j] = A_LR[j, i] = 1.0
+
+    # TF→target
+    for _, row in tf_target_file.iterrows():
+        tf = str(row.get("TF", ""))
+        target = str(row.get("gene", ""))
+        if tf in gene_index and target in gene_index:
+            i, j = gene_index[tf], gene_index[target]
+            A_TF[i, j] = A_TF[j, i] = 1.0
+
+    A_LR = A_LR.tocsr()
+    A_TF = A_TF.tocsr()
+    A_LR.setdiag(0)
+    A_TF.setdiag(0)
+    A_LR.eliminate_zeros()
+    A_TF.eliminate_zeros()
+    return A_LR, A_TF
+
+
+def build_coexpression_grn(expression, top_k=10, chunk_size=500):
+    """Build gene co-expression network from raw expression matrix via chunked Pearson correlation.
+
+    Strategy:
+      expression [N, G_raw] → StandardScaler → chunked Pearson corr [G_raw, G_raw]
+      → per-row top-k (largest absolute correlation) → symmetric CSR
+      → symmetric normalization D^{-1/2} A D^{-1/2} + self-loops
+
+    Args:
+        expression: [N, G_raw] numpy array (raw gene counts)
+        top_k: number of top correlation edges per gene (default 10)
+        chunk_size: chunk size for memory-friendly correlation (default 500)
+
+    Returns:
+        grn_norm: sparse CSR [G_raw, G_raw] normalized + self-loops
+        grn_raw:  sparse CSR [G_raw, G_raw] unnormalized (optional, for debugging)
+    """
+    from sklearn.preprocessing import StandardScaler
+    G_raw = expression.shape[1]
+    n_chunks = int(np.ceil(G_raw / chunk_size))
+
+    print(f"    共表达 GRN 构建: {G_raw} 基因, {n_chunks} chunks (chunk_size={chunk_size})...")
+
+    # Standardize columns (genes)
+    expr_std = StandardScaler().fit_transform(expression)  # [N, G_raw]
+
+    # Chunked Pearson: compute corr in blocks to stay memory-friendly
+    grn_lil = sp.lil_matrix((G_raw, G_raw), dtype=np.float32)
+
+    for i_chunk in range(n_chunks):
+        i_start = i_chunk * chunk_size
+        i_end = min(i_start + chunk_size, G_raw)
+        Xi = expr_std[:, i_start:i_end]  # [N, chunk_i]
+
+        for j_chunk in range(i_chunk, n_chunks):
+            j_start = j_chunk * chunk_size
+            j_end = min(j_start + chunk_size, G_raw)
+            Xj = expr_std[:, j_start:j_end]  # [N, chunk_j]
+
+            # Pearson corr = dot product of standardized columns / (N-1)
+            corr_block = (Xi.T @ Xj) / (expression.shape[0] - 1)  # [chunk_i, chunk_j]
+            corr_block = np.asarray(corr_block, dtype=np.float32)
+
+            # Fill LIL
+            if i_chunk == j_chunk:
+                # Diagonal block: keep upper triangle only (excl. diagonal)
+                rows, cols = np.triu_indices(corr_block.shape[0], k=1)
+                for r, c in zip(rows, cols):
+                    val = corr_block[r, c]
+                    if abs(val) > 1e-6:
+                        gr = i_start + r
+                        gc = j_start + c
+                        grn_lil[gr, gc] = val
+                        grn_lil[gc, gr] = val
+            else:
+                # Off-diagonal block: full
+                for r in range(corr_block.shape[0]):
+                    for c in range(corr_block.shape[1]):
+                        val = corr_block[r, c]
+                        if abs(val) > 1e-6:
+                            gr = i_start + r
+                            gc = j_start + c
+                            grn_lil[gr, gc] = val
+                            grn_lil[gc, gr] = val
+
+        if (i_chunk + 1) % 10 == 0 or i_chunk == n_chunks - 1:
+            nnz_now = grn_lil.nnz
+            print(f"      块 {i_chunk+1}/{n_chunks}, 累计非零元: {nnz_now}")
+
+    # Per-row top-k: keep only the k largest absolute correlations per gene
+    grn_csr = grn_lil.tocsr()
+    grn_topk = sp.lil_matrix((G_raw, G_raw), dtype=np.float32)
+    for g in range(G_raw):
+        row_start = grn_csr.indptr[g]
+        row_end = grn_csr.indptr[g + 1]
+        if row_end - row_start <= top_k:
+            for idx in range(row_start, row_end):
+                col = grn_csr.indices[idx]
+                val = grn_csr.data[idx]
+                grn_topk[g, col] = val
+        else:
+            # Get indices of top-k by absolute value
+            row_data = grn_csr.data[row_start:row_end]
+            row_cols = grn_csr.indices[row_start:row_end]
+            abs_vals = np.abs(row_data)
+            top_indices = np.argpartition(abs_vals, -top_k)[-top_k:]
+            for idx in top_indices:
+                grn_topk[g, row_cols[idx]] = row_data[idx]
+
+    grn_topk = grn_topk.tocsr()
+    grn_raw = grn_topk.copy()
+
+    # Symmetric normalization: D^{-1/2} A D^{-1/2}
+    grn_sym = grn_topk + sp.eye(G_raw, dtype=np.float32)  # add self-loops
+    degrees = np.array(grn_sym.sum(axis=1)).flatten()
+    deg_inv_sqrt = np.where(degrees > 0, 1.0 / np.sqrt(degrees), 0.0)
+    D_inv_sqrt = sp.diags(deg_inv_sqrt, dtype=np.float32)
+    grn_norm = D_inv_sqrt @ grn_sym @ D_inv_sqrt
+    grn_norm = grn_norm.tocsr()
+
+    avg_degree = grn_topk.nnz / G_raw
+    print(f"    共表达 GRN: {grn_topk.nnz} 边, 平均度 {avg_degree:.1f}, "
+          f"密度 {grn_topk.nnz/(G_raw*G_raw):.6f}")
+
+    return grn_norm, grn_raw
+
+
+def shuffle_edges_preserve_degree(adj, rng, n_swaps=None):
+    """度数保持的边随机重连 (Maslov-Sneppen double-edge swap)。
+
+    随机重连边, 精确保留每个节点的度数不变。用于 GRN 先验的 null 对照:
+    破坏「具体边的 identity」(谁连谁), 但保留度分布。
+
+    Args:
+        adj: scipy sparse (对称无向图, 假设上三角 = 下三角)。
+        rng: np.random.RandomState。
+        n_swaps: 交换尝试次数 (默认 10×边数, 足够充分打乱)。
+
+    Returns:
+        new_adj: scipy CSR, 度数序列与输入完全一致, 边 identity 随机化。
+    """
+    adj = adj.tocoo()
+    rows, cols = adj.row, adj.col
+    mask = rows < cols
+    edges = list(zip(rows[mask].tolist(), cols[mask].tolist()))
+    n_edges = len(edges)
+    if n_swaps is None:
+        n_swaps = 10 * n_edges
+    if n_edges < 2:
+        return sp.csr_matrix(adj)
+
+    edge_set = set(edges)
+    G = adj.shape[0]
+
+    for _ in range(n_swaps):
+        i1, i2 = rng.randint(0, n_edges, 2)
+        if i1 == i2:
+            continue
+        a, b = edges[i1]
+        c, d = edges[i2]
+        # 两种重连方向: (a,c)+(b,d) 或 (a,d)+(b,c)
+        for e1, e2 in (((a, c), (b, d)), ((a, d), (b, c))):
+            e1 = (min(e1), max(e1))
+            e2 = (min(e2), max(e2))
+            if e1[0] == e1[1] or e2[0] == e2[1]:
+                continue  # 自环
+            if e1 in edge_set or e2 in edge_set:
+                continue  # 重边
+            edge_set.discard((a, b))
+            edge_set.discard((c, d))
+            edge_set.add(e1)
+            edge_set.add(e2)
+            edges[i1] = e1
+            edges[i2] = e2
+            break
+
+    new_rows = [e[0] for e in edges] + [e[1] for e in edges]
+    new_cols = [e[1] for e in edges] + [e[0] for e in edges]
+    data = np.ones(len(new_rows), dtype=np.float32)
+    return sp.csr_matrix((data, (new_rows, new_cols)), shape=(G, G))
+
+
+def drop_edges_random(adj, fraction, rng):
+    """随机删除 fraction 比例的边 (度数会变, 用于「需要多少 GRN 边」的剂量响应消融)。
+
+    Args:
+        adj: scipy sparse (对称无向图)。
+        fraction: 删除比例 ∈ (0,1), 如 0.1 = 删 10%。
+        rng: np.random.RandomState。
+
+    Returns:
+        new_adj: CSR, 边数 = 原边数 × (1-fraction)。
+    """
+    coo = adj.tocoo()
+    mask = coo.row < coo.col
+    rows = coo.row[mask]
+    cols = coo.col[mask]
+    n_edges = len(rows)
+    if n_edges == 0:
+        # 空图 (如 mouse 样本 + human 数据库 → 0 条 GRN 边): 无边可删, 直接返回空图
+        return sp.csr_matrix(adj.shape, dtype=np.float32)
+    n_keep = int(n_edges * (1.0 - fraction))
+    n_keep = max(1, min(n_keep, n_edges))
+    keep_idx = rng.choice(n_edges, n_keep, replace=False)
+    keep_rows = rows[keep_idx]
+    keep_cols = cols[keep_idx]
+    new_rows = np.concatenate([keep_rows, keep_cols])
+    new_cols = np.concatenate([keep_cols, keep_rows])
+    data = np.ones(len(new_rows), dtype=np.float32)
+    return sp.csr_matrix((data, (new_rows, new_cols)), shape=adj.shape)

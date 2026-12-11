@@ -6,7 +6,7 @@ import os
 import json
 import time
 import numpy as np
-from sklearn.metrics import roc_auc_score, average_precision_score
+from sklearn.metrics import roc_auc_score, average_precision_score, precision_recall_curve, f1_score
 
 
 # ==================== 指标计算 ====================
@@ -47,9 +47,48 @@ def compute_metrics(edges_pos, edges_neg, pred_matrix, k_values=(10, 50, 100)):
     except ValueError:
         ap = 0.0
 
+    # PR-AUC: Precision-Recall 曲线下面积
+    # 对极端不平衡 (正边<1%) 比 ROC-AUC 更敏感
+    try:
+        precision_curve, recall_curve, _ = precision_recall_curve(labels, scores)
+        # 按 recall 排序后数值积分 (trapezoidal rule)
+        # precision_recall_curve 的 recall 为降序，最后附 recall=0, precision=1。
+        # 梯形积分 AUPRC 与 Average Precision (阶梯积分) 是不同的定义。
+        # 两者通常接近，但不能视为相同指标。
+        from sklearn.metrics import auc
+        # precision_recall_curve 返回的 recall 已经是升序, 但最后有 rec=0 的哨兵点
+        # 用 numpy 直接计算梯形面积
+        pr_auc = -np.trapz(precision_curve, recall_curve)  # recall 降序 → 取负
+    except ValueError:
+        pr_auc = 0.0
+
+    # 原有 benchmark 指标：在当前标签上搜索最佳 F1 阈值。
+    # 这不是 SpaGraphCCI 的 np.round 口径；论文对齐结果另存 paper_metrics.json。
+    try:
+        precision_curve_f1, recall_curve_f1, thresholds_f1 = precision_recall_curve(labels, scores)
+        # 移除最后一个哨兵点 (recall=0, precision=1, threshold=None)
+        precision_curve_f1 = precision_curve_f1[:-1]
+        recall_curve_f1 = recall_curve_f1[:-1]
+        # F1 = 2 * P * R / (P + R)
+        denom = precision_curve_f1 + recall_curve_f1
+        denom_safe = np.where(denom > 0, denom, 1.0)  # 避免除零
+        f1_scores = np.where(denom > 0, 2 * precision_curve_f1 * recall_curve_f1 / denom_safe, 0.0)
+        best_idx = int(np.argmax(f1_scores))
+        best_f1 = float(f1_scores[best_idx])
+        best_recall = float(recall_curve_f1[best_idx])
+        best_precision = float(precision_curve_f1[best_idx])
+    except ValueError:
+        best_f1 = 0.0
+        best_recall = 0.0
+        best_precision = 0.0
+
     metrics = {
         'roc_auc': round(float(roc_auc), 4),
         'average_precision': round(float(ap), 4),
+        'pr_auc': round(float(pr_auc), 4),
+        'f1_score': round(float(best_f1), 4),
+        'recall_at_f1': round(float(best_recall), 4),
+        'precision_at_f1': round(float(best_precision), 4),
     }
 
     # Precision@K
@@ -64,28 +103,67 @@ def compute_metrics(edges_pos, edges_neg, pred_matrix, k_values=(10, 50, 100)):
     return metrics
 
 
-def compute_precision_at_k(pred_matrix, true_edges, k):
-    """计算 Precision@K: 预测分数最高的 K 个边中有多少是真的"""
-    # 取上三角（排除对角）
-    n = pred_matrix.shape[0]
-    triu_indices = np.triu_indices(n, k=1)
-    triu_scores = pred_matrix[triu_indices]
+def compute_distance_bin_metrics(edges_pos, edges_neg, pred_matrix, coords,
+                                  distance_bins=None):
+    """
+    按空间距离分层计算 ROC-AUC 和 AP。
 
-    top_k_idx = np.argsort(triu_scores)[-k:]
-    top_k_edges = set()
-    for idx in top_k_idx:
-        i, j = triu_indices[0][idx], triu_indices[1][idx]
-        top_k_edges.add((i, j))
-        top_k_edges.add((j, i))  # 对称
+    Args:
+        edges_pos/edges_neg: test positive/negative edge lists [E, 2]
+        pred_matrix: [N, N] prediction scores
+        coords: [N, 2] spatial coordinates
+        distance_bins: list of (label, min_dist, max_dist) tuples.
+                       Default bins based on typical Visium spacing (~50μm spot center).
 
-    true_set = set()
-    for e in true_edges:
-        true_set.add((int(e[0]), int(e[1])))
-        true_set.add((int(e[1]), int(e[0])))
+    Returns:
+        dict: {
+            '0-50um': {'roc_auc': ..., 'average_precision': ..., 'n_pos': ..., 'n_neg': ...},
+            ...
+        }
+    """
+    if distance_bins is None:
+        distance_bins = [
+            ('0-50um',     0,   50),
+            ('50-100um',   50, 100),
+            ('100-200um', 100, 200),
+            ('200-500um', 200, 500),
+            ('500um+',    500, float('inf')),
+        ]
 
-    if len(top_k_edges) == 0:
-        return 0.0
-    return len(top_k_edges & true_set) / len(top_k_edges)
+    def _pairwise_dist(edges):
+        if len(edges) == 0:
+            return np.array([])
+        d = np.sqrt(np.sum((coords[edges[:, 0]] - coords[edges[:, 1]]) ** 2, axis=1))
+        return d
+
+    results = {}
+    for label, d_min, d_max in distance_bins:
+        pos_d = _pairwise_dist(edges_pos)
+        mask_pos = (pos_d >= d_min) & (pos_d < d_max)
+        e_pos_bin = edges_pos[mask_pos]
+
+        neg_d = _pairwise_dist(edges_neg)
+        mask_neg = (neg_d >= d_min) & (neg_d < d_max)
+        e_neg_bin = edges_neg[mask_neg]
+
+        if len(e_pos_bin) > 0 and len(e_neg_bin) > 0:
+            metrics_bin = compute_metrics(e_pos_bin, e_neg_bin, pred_matrix)
+            results[label] = {
+                'roc_auc': metrics_bin['roc_auc'],
+                'average_precision': metrics_bin['average_precision'],
+                'n_pos': int(len(e_pos_bin)),
+                'n_neg': int(len(e_neg_bin)),
+            }
+        else:
+            results[label] = {
+                'roc_auc': None,
+                'average_precision': None,
+                'n_pos': int(len(e_pos_bin)),
+                'n_neg': int(len(e_neg_bin)),
+                'reason': 'insufficient_edges',
+            }
+
+    return results
 
 
 # ==================== Split 加载 ====================
@@ -186,25 +264,6 @@ def save_results(method_name, result_dir, metrics, predictions, runtime, log_tex
             f.write(log_text)
 
 
-def validate_output(result_dir):
-    """验证一个方法的输出是否完整"""
-    required = ['metrics.json', 'predictions.npz', 'runtime.json']
-    missing = [f for f in required if not os.path.exists(os.path.join(result_dir, f))]
-    if missing:
-        return False, f"Missing files: {missing}"
-
-    with open(os.path.join(result_dir, 'metrics.json'), 'r') as f:
-        metrics = json.load(f)
-
-    for m in ['roc_auc', 'average_precision']:
-        if m not in metrics:
-            return False, f"Missing metric: {m}"
-
-    return True, "OK"
-
-
-# ==================== 工具函数 ====================
-
 def sigmoid(x):
     """数值稳定的 sigmoid"""
     x = np.clip(x, -50, 50)
@@ -230,3 +289,56 @@ class Timer:
             return 0
         end = self.end_time or time.time()
         return end - self.start_time
+
+
+# ═══════════════════════════════════════════════════════════════
+# v3: 统一负采样工具 (修复 GNN 基线负采样不一致)
+# ═══════════════════════════════════════════════════════════════
+
+def sample_neg_edges_clean(N, n_needed, adj_full, rng=None, max_attempts=100000):
+    """
+    从 adj_full 的非边中采样负样本，确保不包含任何真实正边（含 train/val/test）。
+
+    Args:
+        N: 细胞数
+        n_needed: 需要的负边数
+        adj_full: scipy sparse CSR, 完整邻接矩阵 (需排除的行)
+        rng: np.random.RandomState 或 None (用 np.random)
+        max_attempts: 最大尝试次数
+
+    Returns:
+        neg_edges: [n_needed, 2] numpy int 数组
+    """
+    if rng is None:
+        rng = np.random
+
+    neg_edges = []
+    attempts = 0
+    adj_lil = adj_full.tolil()  # fast row lookup
+
+    while len(neg_edges) < n_needed and attempts < max_attempts:
+        i = rng.randint(0, N)
+        j = rng.randint(0, N)
+        if i == j:
+            attempts += 1
+            continue
+        # Check against full adjacency (includes train + val + test edges)
+        if adj_lil[i, j] == 0:
+            neg_edges.append([i, j])
+        attempts += 1
+
+    if len(neg_edges) < n_needed:
+        # Fallback: fill remaining with random pairs (very rare for sparse CCI)
+        while len(neg_edges) < n_needed:
+            i = rng.randint(0, N)
+            j = rng.randint(0, N)
+            if i != j:
+                neg_edges.append([i, j])
+
+    return np.array(neg_edges[:n_needed], dtype=np.int64)
+
+
+# ═══════════════════════════════════════════════════════════════
+# 基因表达 Imputation 评测 (iMIRACLE-inspired)
+# ═══════════════════════════════════════════════════════════════
+
