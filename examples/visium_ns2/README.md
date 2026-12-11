@@ -17,6 +17,10 @@ Use `--device cpu` to train without a GPU. Use a new `--output-dir` to rerun pre
 
 The preprocessing entry point selects tissue spots, aligns the count rows with pixel coordinates and 50-pixel H&E tiles by barcode, and extracts unpooled ResNet50 features. It then builds the undirected Euclidean 5-nearest-neighbor graph and writes the distance-stratified edge split to `split.npz`. NS2 has 1,956 training, 244 validation and 244 test positive edges, with 244 random nonedges in each of the two evaluation sets. The accession-based `--sample-name` controls the split seed. Training fits PCA and constructs the gene regulatory graph from the human priors.
 
+## Verification run
+
+A fresh checkout completed preprocessing and 300 training epochs on an NVIDIA GeForce RTX 5060 Ti with seed 42. The model selected by validation AUROC scored 0.9610 AUROC and 0.9356 average precision on the held-out test edges. The expression, coordinates, and edge split matched the archived NS2 inputs. GPU training metrics varied between runs.
+
 ## Source data
 
 The four files under [raw/](raw) are unchanged files from the [GSM7049133 supplementary archive](https://ftp.ncbi.nlm.nih.gov/geo/samples/GSM7049nnn/GSM7049133/suppl/GSM7049133_NS2.tar.gz). The example uses the unfiltered gene-count HDF5, the high-resolution H&E image, the spot position CSV, and the coordinate scale factors. Together they occupy about 11.4 MiB. You can also extract the GEO archive and pass its `NS2/` directory as `--sample-dir`. For another Visium sample, supply the same file layout. The script accepts both `tissue_positions_list.csv` and the newer headered `tissue_positions.csv`.

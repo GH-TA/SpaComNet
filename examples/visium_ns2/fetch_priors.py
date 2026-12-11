@@ -4,7 +4,7 @@ import argparse
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 from zipfile import ZipFile
 
 
@@ -19,8 +19,18 @@ def read_source(local_path, url):
     if local_path:
         return local_path.read_bytes()
     print(f"Downloading {url}", flush=True)
-    with urlopen(url, timeout=90) as response:
-        return response.read()
+    request = Request(url, headers={"User-Agent": "SpaComNet-NS2/1.0"})
+    try:
+        with urlopen(request, timeout=45) as response:
+            data = BytesIO()
+            while chunk := response.read1(65536):
+                data.write(chunk)
+            return data.getvalue()
+    except OSError as error:
+        raise SystemExit(
+            f"Could not download {url}: {error}. "
+            "See the example README for the options to use local downloads."
+        ) from error
 
 
 def verify(data, expected, name):
