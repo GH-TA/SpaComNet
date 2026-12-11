@@ -44,23 +44,38 @@ def split_and_save_patch(image_path, patch_size, coordinates, save_dir):
         save_path = os.path.join(save_dir, f'patch_{i}.png')
         cv2.imwrite(save_path, patch)
 
+_RNET50_MODEL = None
+
+def _resnet50_model():
+    global _RNET50_MODEL
+    if _RNET50_MODEL is None:
+        _RNET50_MODEL = ResNet50(weights="imagenet", include_top=False, input_shape=(224, 224, 3))
+    return _RNET50_MODEL
+
+
+def _resnet50_patch(path):
+    with image.load_img(path, target_size=(224, 224)) as patch:
+        return image.img_to_array(patch)
+
+
 def RNet50(img_path):
-    """
-    使用Tensorflow中训练好的Resnet50提取每个patch的特征
-    Args:
-        img_path:每个小patch的路径
+    """Extract unpooled ResNet50 features for a single tile."""
+    x = np.expand_dims(_resnet50_patch(img_path), axis=0)
+    return _resnet50_model().predict(preprocess_input(x), verbose=0)
 
-    Returns:提取每个patch的特征
 
-    """
-    model = ResNet50(weights='imagenet', include_top=False)
-    img_path = img_path
-    img = image.load_img(img_path, target_size=(224, 224))
-    x = image.img_to_array(img)
-    x = np.expand_dims(x, axis=0)
-    x = preprocess_input(x)
-    feature = model.predict(x)
-    return feature
+def resnet50_features(tile_paths, batch_size=16):
+    """Extract the same flattened ResNet50 features for all tiles in order."""
+    model = _resnet50_model()
+    features = np.empty((len(tile_paths), int(np.prod(model.output_shape[1:]))),
+                        dtype=np.float32)
+    for start in tqdm(range(0, len(tile_paths), batch_size), desc="ResNet50 features"):
+        paths = tile_paths[start:start + batch_size]
+        images = np.stack([_resnet50_patch(path) for path in paths])
+        output = model(preprocess_input(images), training=False).numpy()
+        features[start:start + len(paths)] = output.reshape(len(paths), -1)
+    return features
+
 
 def read_json(json_file):
     """
@@ -77,7 +92,8 @@ def read_json(json_file):
 
 # 在 image_crop.py 文件中修改 image_crop 函数的部分代码
 
-def image_crop(image_path , save_path , coord ,scale ,platform,crop_size=50,target_size=224,verbose=False):
+def image_crop(image_path, save_path, coord, scale, platform,
+               crop_size=50, target_size=224, verbose=False, integer_center=False):
     """
     根据不同平台切分并提取patch特征
     Args:
@@ -111,6 +127,8 @@ def image_crop(image_path , save_path , coord ,scale ,platform,crop_size=50,targ
               bar_format="{l_bar}{bar} [ time left: {remaining} ]") as pbar:
         for gene_name, imagerow, imagecol in zip(coord["barcode"], coord["imagerow"], coord["imagecol"]):
             imagecol,imagerow = imagecol * scale,imagerow * scale
+            if integer_center:
+                imagecol, imagerow = np.floor([imagecol, imagerow])
             col.append(imagecol)
             row.append(imagerow)
             imagerow_down = imagerow - crop_size / 2
@@ -132,6 +150,7 @@ def image_crop(image_path , save_path , coord ,scale ,platform,crop_size=50,targ
                         str(imagecol), str(imagerow)))
             tile.save(out_tile, "PNG")
             pbar.update(1)
+    return tile_names
 
 def compute_HDST_image_similarity(image_path, patch_size, save_dir,coord_path,n_components,dim_reduction="pca"):
     """

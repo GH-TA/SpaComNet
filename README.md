@@ -1,6 +1,6 @@
 # SpaComNet
 
-SpaComNet infers candidate spatial cell–cell links from gene expression, histology-derived features, and curated gene regulatory relationships. This repository contains the model and its single-sample training entry point. The spatial labels used for training are proximity-graph edges.
+SpaComNet infers candidate spatial cell–cell links from gene expression, histology-derived features, and curated gene regulatory relationships. This repository contains the model, Visium preprocessing, and a single-sample training entry point. The spatial labels used for training are proximity-graph edges.
 
 ## Installation
 
@@ -15,6 +15,10 @@ python -m pip install -r requirements.txt
 ```
 
 See the [PyTorch wheel instructions](https://pytorch.org/get-started/previous-versions/#v2110) for a CPU-only or CUDA-specific installation of PyTorch 2.11.0. Install that wheel before installing the other requirements.
+
+## Run the NS2 Visium example
+
+The [NS2 example](examples/visium_ns2) starts from the GEO-deposited Space Ranger counts, tissue image, and spot coordinates. Follow its instructions to regenerate the features and edge split and run the 300-epoch training command on 904 spots.
 
 ## Run the synthetic example
 
