@@ -4,7 +4,6 @@
 SpaComNet 训练脚本 v8 — 唯一训练入口 (benchmark split → 训练 → 评估保存)
 """
 import os
-import sys
 import time
 import json
 import math
@@ -17,7 +16,6 @@ from scipy.sparse import csr_matrix
 import scipy.sparse as sp
 import numpy as np
 import warnings
-import glob
 import random
 
 random.seed(42)
@@ -29,11 +27,7 @@ warnings.filterwarnings("ignore")
 os.environ['PYTORCH_CUDA_ALLOC_CONF'] = 'max_split_size_mb:128,expandable_segments:True'
 
 # ==================== 路径配置 ====================
-SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(SCRIPT_DIR) if os.path.basename(SCRIPT_DIR) != 'SpaComNet1' else SCRIPT_DIR
-
-if ROOT not in sys.path:
-    sys.path.insert(0, ROOT)
+ROOT = os.path.dirname(os.path.abspath(__file__))
 
 # ==================== 超参数读取 ====================
 HIDDEN_SIZE = 1024
@@ -60,6 +54,7 @@ ABLATION_NO_ENTROPY = False
 from model.layers import GraphConvSparse, GraphAttentionSparse, VGAE, Linear_Encoder, AttentionFusion
 from model.fusion import GatedFusion, DummyFusion
 from model.spacomnet import SpaComNet
+from model.results import compute_metrics, save_results
 
 
 # ==================== 训练工具函数 ====================
@@ -129,10 +124,6 @@ def train_benchmark_mode(split_dir, result_dir, device_str='cuda:0', seed=42,
     """Train SpaComNet using benchmark split. Test edges never touched."""
 
     import time as time_module
-    # benchmark.utils 的 import 放在这里避免循环依赖
-    ROOT_LOCAL = os.path.dirname(os.path.abspath(__file__))
-    sys.path.insert(0, ROOT_LOCAL)
-    from benchmark.utils import save_results as bench_save_results
 
     # 固定种子以保证可复现
     random.seed(seed)
@@ -152,37 +143,19 @@ def train_benchmark_mode(split_dir, result_dir, device_str='cuda:0', seed=42,
     timer_start = time_module.time()
     start_time_str = time_module.strftime("%Y-%m-%d %H:%M:%S")
 
-    # 从 split_dir 反推原始数据路径: benchmark_splits_v3/GSE158704/GSM4797916_A1_v2_strat/ → Dataset/GSE158704/GSM4797916_A1/
-    # 尝试多个可能的基准目录
-    import re
-    for base_dir in ['benchmark_splits_v3', 'benchmark_splits']:
+    rel_path = os.fspath(split_dir)
+    for base_dir in ("benchmark_splits_v3", "benchmark_splits"):
         try:
-            rel_path = os.path.relpath(split_dir, os.path.join(ROOT_LOCAL, base_dir))
-            if not rel_path.startswith('..'):
-                break
+            rel_path = os.path.relpath(split_dir, os.path.join(ROOT, base_dir))
         except ValueError:
             continue
-    # 去掉后缀 ( _directed, _cross_region, _few_*, _v2_* )
-    rel_path_clean = re.sub(r'_(directed|cross_region|few_.*|v2_.*)$', '', rel_path)
-    # Determine sample_path: use Dataset/ for real data, or fixed mapping for CV splits
-    if split_dir.startswith('outputs/cv_splits/'):
-        cv_sample = split_dir.split('/')[2]
-        orig_sample = cv_sample.split('_fold')[0]
-        from benchmark.config import KNOWN_SAMPLES
-        if orig_sample in KNOWN_SAMPLES:
-            ds, sm = KNOWN_SAMPLES[orig_sample]
-            sample_path = os.path.join(ROOT_LOCAL, 'Dataset', ds, sm)
-        else:
-            sample_path = os.path.join(ROOT_LOCAL, 'Dataset', rel_path_clean)
-    elif os.path.exists(os.path.join(ROOT_LOCAL, 'Dataset', rel_path_clean)):
-        sample_path = os.path.join(ROOT_LOCAL, 'Dataset', rel_path_clean)
-    else:
-        sample_path = os.path.join(ROOT_LOCAL, rel_path_clean)  # fallback: split_dir relative to root
+        if not rel_path.startswith(".."):
+            break
 
     print(f"\n{'='*70}")
     print(f"SpaComNet Benchmark 模式")
     print(f"  样本: {rel_path}")
-    print(f"  原始数据: {sample_path}")
+    print(f"  预处理数据: {split_dir}")
     print(f"  结果目录: {result_dir}")
     print(f"{'='*70}")
 
@@ -265,26 +238,6 @@ def train_benchmark_mode(split_dir, result_dir, device_str='cuda:0', seed=42,
     I = image_matrix_np.shape[1]
     G = cell_feature_np.shape[1]
     print(f"  PCA 后: 表达 [N,{G}], 图像 [N,{I}]")
-
-    # ============ 2. 加载 GRN（从原始数据目录） ============
-    # 查找原始数据目录: 先尝试从 features.npz 中的 sample_dir 获取
-    sample_dir_from_feat = feat_data.get('sample_dir', None)
-    if sample_dir_from_feat is None:
-        if split_dir.startswith('outputs/cv_splits/'):
-            cv_sample = split_dir.split('/')[2]
-            orig_sample = cv_sample.split('_fold')[0]
-            from benchmark.config import KNOWN_SAMPLES
-            if orig_sample in KNOWN_SAMPLES:
-                ds, sm = KNOWN_SAMPLES[orig_sample]
-                sample_path = os.path.join(ROOT_LOCAL, 'Dataset', ds, sm)
-            else:
-                sample_path = os.path.join(ROOT_LOCAL, 'Dataset', rel_path_clean)
-        elif rel_path_clean:
-            sample_path = os.path.join(ROOT_LOCAL, 'Dataset', rel_path_clean)
-        else:
-            sample_path = split_dir
-    else:
-        sample_path = str(sample_dir_from_feat)
 
     # ============ 2. GRN (gene regulatory network) ============
     # --gran_only/--gran_hybrid: 在 HVG 基因空间构建 TF-TG + L-R 生物学边 GRAN
@@ -754,12 +707,12 @@ def train_benchmark_mode(split_dir, result_dir, device_str='cuda:0', seed=42,
     print(f"  config.json 已保存 (消息图={msg_graph_mode})")
     # Keep the actual training source identifiable after defaults change.
     import hashlib
-    source_root = os.path.dirname(os.path.abspath(__file__))
     source_files = ['train.py', 'model/spacomnet.py', 'model/layers.py',
-                    'model/fusion.py', 'model/create_link_matrix.py']
+                    'model/fusion.py', 'model/create_link_matrix.py',
+                    'model/training.py', 'model/results.py']
     source_hashes = {}
     for source_name in source_files:
-        with open(os.path.join(source_root, source_name), 'rb') as source_handle:
+        with open(os.path.join(ROOT, source_name), 'rb') as source_handle:
             source_hashes[source_name] = hashlib.sha256(source_handle.read()).hexdigest()
     with open(os.path.join(result_dir, 'training_source_hashes.json'), 'w', encoding='utf-8') as f:
         json_mod.dump(source_hashes, f, indent=2)
@@ -1175,12 +1128,9 @@ def train_benchmark_mode(split_dir, result_dir, device_str='cuda:0', seed=42,
             rec_prob_test = torch.sigmoid(rec_adj_test).cpu().numpy()
             test_roc, test_ap = get_scores(test_edges, test_edges_false, rec_prob_test, adj_orig)
 
-    # ============ 9. 计算指标 + 保存（Benchmark 标准格式） ============
-    # 使用 benchmark.utils.compute_metrics 确保与基线完全一致
-    from benchmark.utils import compute_metrics as bench_compute_metrics
-
-    metrics = bench_compute_metrics(test_edges, test_edges_false, rec_prob_test,
-                                    k_values=(10, 50, 100))
+    # ============ 9. 计算指标 + 保存 ============
+    metrics = compute_metrics(test_edges, test_edges_false, rec_prob_test,
+                              k_values=(10, 50, 100))
 
     selected_model = swa_model.module if use_swa and epoch >= swa_start_epoch else model
     sanity = {
@@ -1288,7 +1238,7 @@ def train_benchmark_mode(split_dir, result_dir, device_str='cuda:0', seed=42,
         'best_val_roc': round(best_val_roc, 4),
     }
 
-    bench_save_results('spacomnet', result_dir, metrics, predictions, runtime)
+    save_results(result_dir, metrics, predictions, runtime)
 
     # 补充保存训练日志
     log_path = os.path.join(result_dir, 'training_log.txt')
@@ -1329,7 +1279,7 @@ if __name__ == '__main__':
     import argparse
     _parser = argparse.ArgumentParser(description='SpaComNet v8 训练脚本')
     _parser.add_argument('--benchmark_split', type=str, default=None,
-                         help='Benchmark split 目录 (如 benchmark_splits_v3/GSE158704/GSM4797916_A1_v2_strat)')
+                         help='预处理输出目录（含 features.npz 和 split.npz）')
     _parser.add_argument('--result_dir', type=str, default=None,
                          help='结果输出目录 (配合 --benchmark_split 使用)')
     _parser.add_argument('--device', type=str, default='cuda:0')
@@ -1441,11 +1391,11 @@ if __name__ == '__main__':
     _parser.add_argument('--use_hard_mining', action='store_true',
                          help='★ 打开硬负挖掘损失 (默认关闭)')
     _parser.add_argument('--expr_recon_weight', type=float, default=None,
-                         help='★ 消融: 表达重建损失权重覆写 (默认 None=读 model/args.py 的 0.1)')
+                         help='表达重建损失权重（默认 0.1）')
     _args = _parser.parse_args()
 
     if not _args.benchmark_split:
-        _parser.error("必须指定 --benchmark_split (如 benchmark_splits_v3/GSE158704/GSM4797916_A1_v2_strat)")
+        _parser.error("必须指定预处理输出目录 --benchmark_split")
     if not _args.result_dir:
         _args.result_dir = os.path.join(ROOT, 'outputs', 'models', os.path.basename(_args.benchmark_split))
         os.makedirs(_args.result_dir, exist_ok=True)

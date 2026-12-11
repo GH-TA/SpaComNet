@@ -20,16 +20,6 @@ See the [PyTorch wheel instructions](https://pytorch.org/get-started/previous-ve
 
 The [NS2 example](examples/visium_ns2) starts from the GEO-deposited Space Ranger counts, tissue image, and spot coordinates. Follow its instructions to regenerate the features and edge split and run the 300-epoch training command on 904 spots.
 
-## Run the synthetic example
-
-```sh
-python -X utf8 examples/smoke_test.py
-```
-
-The example uses the included [48-node synthetic sample](examples/toy_case), trains the model on CPU for one epoch, and checks the saved predictions and AUROC. Each run writes to a new directory under `outputs/smoke/`.
-
-Run a longer check with `python -X utf8 examples/smoke_test.py --epochs 20`. The [reference metrics](examples/toy_case/reference_run.json) give the validation and held-out test results from one CPU run. Use `--generate` to rebuild the synthetic inputs at runtime.
-
 ## Train on a prepared sample
 
 Run the command from the repository root. Supply a directory containing both `features.npz` and `split.npz`, and place the gene prior tables at the paths below.
@@ -49,7 +39,7 @@ The sample directory and prior files use the following inputs.
 | `Dataset/TFTG/Curate/Curate.txt` or `Dataset/TFTG/Curate/mouse_TF_Target_clean.txt` | Tab-separated transcription factor–target table. The column names are `TF` and `gene`. |
 | `Dataset/L_R_file/human_lr_pair.txt` or `Dataset/L_R_file/mouse_lr_pair.txt` | Tab-separated ligand–receptor table. The `lr_pair` column has entries in `ligand_receptor` format. |
 
-Prepare the expression, image features, and coordinates in matching row order. For the paper's spatial graph, build an undirected Euclidean 5-nearest-neighbor graph, stratify the positive edges by length for the approximately 80/10/10 train, validation, and test splits, and sample matched validation and test negatives from the full graph's nonedges. The example script shows how to serialize the arrays consumed by the training entry point.
+Prepare the expression, image features, and coordinates in matching row order. For the paper's spatial graph, build an undirected Euclidean 5-nearest-neighbor graph, stratify the positive edges by length for the approximately 80/10/10 train, validation, and test splits, and sample matched validation and test negatives from the full graph's nonedges. The Visium preprocessing entry point serializes these arrays.
 
 Training writes `config.json`, `epoch_metrics.csv`, `predictions.npz`, and `metrics.json` to the requested output directory. The prediction key is `adj_pred`.
 
